@@ -1,7 +1,10 @@
 // Pure logic: joins what the plugin API reports with what `orca worktree ps --json` adds
 // (PRs, session titles, last messages), and sorts it into the panel's sections.
 // No Orca calls here, so src/model.test.ts can feed it fixtures.
-import type { AgentRow, AgentState, PrInfo, Snapshot, WorktreeRow } from './protocol'
+import type { AgentRow, AgentState, HostInfo, PrInfo, Snapshot, WorktreeRow } from './protocol'
+
+/** A paired Orca server (`orca environment list`); absent for this machine. */
+export type HostRef = { id: string; name: string }
 
 /** A `workspace.list` row with its `agents.list` answer. */
 export type ApiWorkspace = {
@@ -12,6 +15,10 @@ export type ApiWorkspace = {
   branch: string | null
   status?: { state: string; lastActivityAt: number | null } | null
   agents: ApiAgent[]
+  /** Set for workspaces of a paired Orca server, which the plugin API does not list. */
+  host?: HostRef | null
+  /** The `orca worktree ps` row this workspace was built from, when it came from the CLI. */
+  source?: CliWorktree | null
 }
 
 export type ApiAgent = {
@@ -27,12 +34,19 @@ export type ApiAgent = {
 /** The subset of one `orca worktree ps --json` worktree this panel reads. */
 export type CliWorktree = {
   worktreeId: string
+  workspaceKind?: string
+  repo?: string | null
+  path?: string | null
+  branch?: string | null
+  isArchived?: boolean
+  /** `worktree` is the selector the CLI takes back with `--worktree`. */
+  address?: { worktree?: string } | null
   displayName?: string
   identity?: { key?: string } | null
   linkedPR?: {
     number: number
-    state: string
-    title: string
+    state?: string
+    title?: string
     url?: string | null
     checksStatus?: string | null
     checksSummary?: { passed?: number; total?: number } | null
@@ -42,7 +56,9 @@ export type CliWorktree = {
 }
 
 export type CliAgent = {
+  /** `term_…` for a terminal pane, `orca_session_id:…` for a chat (structured) session. */
   address?: string
+  agentType?: string | null
   state?: string
   stateStartedAt?: number
   conversationName?: string | null
@@ -54,6 +70,8 @@ export type CliAgent = {
   mainAgent?: { state?: string; stateStartedAt?: number } | null
   /** Subagents the session launched. While one works, the session is still working, whatever its own turn says. */
   subagents?: { state?: string; description?: string | null; agentType?: string | null }[] | null
+  /** What Orca's own sidebar shows: `listed: false` means it left the list (closed or cleared). */
+  activity?: { listed?: boolean; status?: string; unread?: boolean; title?: string | null } | null
 }
 
 const MESSAGE_MAX = 140
@@ -78,6 +96,7 @@ export function flatten(text: string | null | undefined, max = MESSAGE_MAX): str
 }
 
 function cliWorktreeFor(ws: ApiWorkspace, cli: CliWorktree[]): CliWorktree | undefined {
+  if (ws.source) return ws.source
   // Git worktrees: the API id is `identity:<identity.key>`.
   const byKey = cli.find((c) => c.identity?.key && `identity:${c.identity.key}` === ws.id)
   if (byKey) return byKey
@@ -115,12 +134,13 @@ function workingSubagent(cli: CliAgent | undefined) {
 }
 
 function prInfo(pr: CliWorktree['linkedPR']): PrInfo | null {
-  if (!pr) return null
+  if (!pr || typeof pr.number !== 'number') return null
   const checks = pr.checksStatus
+  // Some Orca versions link a PR by number alone (`{ number, state: "unknown" }`).
   return {
     number: pr.number,
-    state: pr.state,
-    title: pr.title,
+    state: pr.state ?? 'unknown',
+    title: pr.title ?? `#${pr.number}`,
     url: pr.url && /^https?:\/\//.test(pr.url) ? pr.url : null,
     checks:
       checks === 'success' || checks === 'failure' || checks === 'pending' || checks === 'neutral'
@@ -154,6 +174,72 @@ export function cleanTitle(title: string | null | undefined): string | null {
 }
 
 const isTerminal = (id: string | null | undefined): id is string => !!id && id.startsWith('term_')
+/** Chat agents Orca runs without a terminal (e.g. started by `orchestration worker-start`). */
+const isChatSession = (id: string | null | undefined): id is string => !!id && id.startsWith('orca_session_id:')
+
+/**
+ * Finished chat sessions stay on the board this long. Orchestrated workers and bots leave one
+ * behind per run; older ones are history (Orca's sidebar keeps them under Done).
+ */
+export const CHAT_DONE_MS = 2 * 3_600_000
+
+const AGENT_STATES: readonly string[] = ['working', 'blocked', 'waiting', 'done']
+
+/** Workspaces of a paired Orca server, built from its `orca worktree ps` rows (archived ones left out). */
+export function workspacesFromCli(cli: CliWorktree[], host: HostRef): ApiWorkspace[] {
+  return cli
+    .filter((c) => !c.isArchived)
+    .map((c) => {
+      const selector = c.address?.worktree ?? (c.identity?.key ? `identity:${c.identity.key}` : c.worktreeId)
+      const name = c.displayName || c.path?.split('/').filter(Boolean).pop() || selector
+      return {
+        id: `env:${host.id}|${selector}`,
+        kind: c.workspaceKind === 'folder-workspace' ? ('folder' as const) : ('worktree' as const),
+        name,
+        project: c.repo ?? null,
+        branch: c.branch || null,
+        status: { state: 'unknown', lastActivityAt: c.lastActivityAt ?? null },
+        host,
+        source: c,
+        agents: (c.agents ?? [])
+          .filter((a) => typeof a.state === 'string' && AGENT_STATES.includes(a.state))
+          .map((a) => ({
+            terminalId: a.address ?? null,
+            title: null,
+            agent: a.agentType ?? null,
+            state: a.state as AgentState,
+            stateStartedAt: a.stateStartedAt ?? 0,
+            task: a.activity?.title ? { title: a.activity.title } : null
+          }))
+      }
+    })
+}
+
+/** Joins the snapshots of several hosts into one, sorted as one. */
+export function mergeSnapshots(
+  parts: Snapshot[],
+  now: number,
+  enrichmentError: string | null,
+  hosts: HostInfo[] = []
+): Snapshot {
+  return sortSnapshot({
+    generatedAt: now,
+    hosts,
+    waiting: parts.flatMap((p) => p.waiting),
+    working: parts.flatMap((p) => p.working),
+    worktrees: parts.flatMap((p) => p.worktrees),
+    enrichmentError
+  })
+}
+
+function sortSnapshot(snap: Snapshot): Snapshot {
+  // Longest wait first.
+  snap.waiting.sort((a, b) => a.since - b.since)
+  // Most recently started first.
+  snap.working.sort((a, b) => b.since - a.since)
+  snap.worktrees.sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0))
+  return snap
+}
 
 export function buildSnapshot(
   workspaces: ApiWorkspace[],
@@ -168,7 +254,10 @@ export function buildSnapshot(
   for (const ws of workspaces) {
     const cw = cli ? cliWorktreeFor(ws, cli) : undefined
     const pool = [...(cw?.agents ?? [])]
-    const project = ws.project ?? cw?.displayName ?? ws.name
+    const baseProject = ws.project ?? cw?.displayName ?? ws.name
+    // A paired server's projects are its own boxes, named after the machine.
+    const project = ws.host ? `${baseProject} @ ${ws.host.name}` : baseProject
+    const keyPrefix = ws.host ? `${ws.host.id}|` : ''
     let agentsWaiting = 0
     let agentsWorking = 0
 
@@ -176,13 +265,18 @@ export function buildSnapshot(
       const match = matchAgent(agent, pool)
       if (match) pool.splice(pool.indexOf(match), 1)
       // The API sometimes loses the terminal of a pane that is still open; the CLI keeps it.
+      // Chat sessions have no terminal at all: the CLI names them by their Orca session id.
       const terminalId = isTerminal(agent.terminalId)
         ? agent.terminalId
-        : isTerminal(match?.address)
+        : isTerminal(match?.address) || isChatSession(match?.address)
           ? match.address
-          : null
-      // An agent with no open terminal is a closed session: nobody is waiting there.
+          : isChatSession(agent.terminalId)
+            ? agent.terminalId
+            : null
+      // An agent with no open terminal or chat is a closed session: nobody is waiting there.
       if (!terminalId) return
+      // A chat session Orca took off its own list was closed or cleared.
+      if (isChatSession(terminalId) && match?.activity?.listed === false) return
       const genericTitle = !agent.title || agent.title === 'Claude Code' || agent.title === agent.agent
       const title =
         agent.task?.title ??
@@ -208,7 +302,7 @@ export function buildSnapshot(
       // CLI answered for this workspace and does not see it working, it is idle at its prompt.
       const stale = agent.state === 'working' && !!cw && match?.state !== 'working'
       const row: AgentRow = {
-        key: `${ws.id}|${ws.name}|${terminalId}|${index}`,
+        key: `${keyPrefix}${ws.id}|${ws.name}|${terminalId}|${index}`,
         state: settled ? settled.state : stale ? 'idle' : agent.state,
         since: settled?.since ?? agent.stateStartedAt,
         project,
@@ -217,8 +311,12 @@ export function buildSnapshot(
         title,
         lastMessage: flatten(match?.lastAssistantMessage),
         activity: agent.state === 'working' && !stale && !settled ? activityOf(match) : null,
-        terminalId
+        terminalId,
+        // Orca's own unread mark: a finished session already opened in Orca counts as seen.
+        read: match?.activity ? match.activity.unread === false : false,
+        hostId: ws.host?.id ?? null
       }
+      if (isChatSession(terminalId) && row.state === 'done' && now - row.since > CHAT_DONE_MS) return
       if (row.state === 'working') {
         agentsWorking++
         working.push(row)
@@ -229,7 +327,7 @@ export function buildSnapshot(
     })
 
     worktrees.push({
-      key: `${ws.id}|${ws.name}`,
+      key: `${keyPrefix}${ws.id}|${ws.name}`,
       workspaceId: ws.id,
       project,
       name: ws.name,
@@ -238,15 +336,10 @@ export function buildSnapshot(
       pr: prInfo(cw?.linkedPR),
       lastActivityAt: ws.status?.lastActivityAt ?? cw?.lastActivityAt ?? null,
       agentsWaiting,
-      agentsWorking
+      agentsWorking,
+      hostId: ws.host?.id ?? null
     })
   }
 
-  // Longest wait first.
-  waiting.sort((a, b) => a.since - b.since)
-  // Most recently started first.
-  working.sort((a, b) => b.since - a.since)
-  worktrees.sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0))
-
-  return { generatedAt: now, waiting, working, worktrees, enrichmentError }
+  return sortSnapshot({ generatedAt: now, waiting, working, worktrees, enrichmentError })
 }

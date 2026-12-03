@@ -77,3 +77,14 @@ test('sorts PRs by what they need: failing checks, running, ready, drafts; merge
   assert.deepEqual(keys(sections.finished), ['merged'])
   assert.equal(sections.active, 5)
 })
+
+test('a finished session Orca marks read counts as seen without opening it here', () => {
+  const now = 1_000_000
+  const snap = sampleSnapshot(now)
+  snap.waiting[1].read = true
+  const v = buildView(snap, {})
+  assert.deepEqual(v.looked.map((a) => a.key), ['a2'])
+  // A permission request never counts as seen, read or not.
+  snap.waiting[0].read = true
+  assert.deepEqual(buildView(snap, {}).fresh.map((a) => a.key), ['a1'])
+})

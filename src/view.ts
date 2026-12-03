@@ -10,11 +10,16 @@ export const seenKey = (a: AgentRow): string => `${a.terminalId}|${a.state}|${a.
 /** Only finished or idle sessions can be put aside; a question or a permission still waits. */
 export const canBeSeen = (a: AgentRow): boolean => a.state === 'done' || a.state === 'idle'
 
+/** Seen here (clicked in the panel) or marked read by Orca; questions and permissions never are. */
+export const isSeenRow = (a: AgentRow, seen: Seen): boolean =>
+  canBeSeen(a) && (a.read === true || seen[seenKey(a)] === true)
+
 /** Most urgent first within a project: permission, question, idle, done, working. */
 const URGENCY: Record<RowState, number> = { blocked: 0, waiting: 1, idle: 2, done: 3, working: 4 }
 
 export type Office = {
   project: string
+  hostId: string | null
   sessions: AgentRow[]
   fresh: number
   working: number
@@ -31,7 +36,7 @@ export type View = {
 }
 
 export function buildView(snap: Snapshot, seen: Seen): View {
-  const isSeen = (a: AgentRow) => canBeSeen(a) && seen[seenKey(a)] === true
+  const isSeen = (a: AgentRow) => isSeenRow(a, seen)
   const fresh = snap.waiting.filter((a) => !isSeen(a))
   const looked = snap.waiting.filter(isSeen)
 
@@ -39,7 +44,7 @@ export function buildView(snap: Snapshot, seen: Seen): View {
   for (const a of [...snap.waiting, ...snap.working]) {
     let office = byProject.get(a.project)
     if (!office) {
-      office = { project: a.project, sessions: [], fresh: 0, working: 0, seen: 0 }
+      office = { project: a.project, hostId: a.hostId ?? null, sessions: [], fresh: 0, working: 0, seen: 0 }
       byProject.set(a.project, office)
     }
     office.sessions.push(a)
@@ -94,6 +99,7 @@ export function pruneSeen(snap: Snapshot, seen: Seen): Seen | null {
 
 export type ProjectWorktrees = {
   project: string
+  hostId: string | null
   worktrees: WorktreeRow[]
   waiting: number
   working: number
@@ -105,7 +111,7 @@ export function groupWorktrees(worktrees: WorktreeRow[]): ProjectWorktrees[] {
   for (const w of worktrees) {
     let g = groups.get(w.project)
     if (!g) {
-      g = { project: w.project, worktrees: [], waiting: 0, working: 0, last: 0 }
+      g = { project: w.project, hostId: w.hostId ?? null, worktrees: [], waiting: 0, working: 0, last: 0 }
       groups.set(w.project, g)
     }
     g.worktrees.push(w)

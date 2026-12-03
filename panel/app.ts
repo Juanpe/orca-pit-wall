@@ -7,6 +7,7 @@ import { short } from '../src/time'
 import {
   buildView,
   canBeSeen,
+  isSeenRow,
   groupWorktrees,
   pruneSeen,
   seenKey,
@@ -157,6 +158,37 @@ const where = (a: { project: string; workspace: string }): string =>
 
 const initial = (s: string): string => esc((s.trim()[0] ?? '?').toUpperCase())
 
+const HOST_COLORS = 6
+/** The machine's colour, by its place in the snapshot's host list (this machine first). */
+function hostColor(hostId: string | null | undefined): string {
+  const i = (snap?.hosts ?? []).findIndex((h) => h.id === (hostId ?? null))
+  return `var(--h-${(i < 0 ? 0 : i) % HOST_COLORS})`
+}
+/** Only worth colouring when there is more than one machine. */
+const manyHosts = (): boolean => (snap?.hosts?.length ?? 0) > 1
+const hostStyle = (hostId: string | null | undefined): string => (manyHosts() ? ` style="--hc:${hostColor(hostId)}"` : '')
+function hostName(hostId: string | null | undefined): string {
+  return snap?.hosts?.find((h) => h.id === (hostId ?? null))?.name ?? ''
+}
+/** "repo @ Mac mini" → "repo": the colour and tag already say the machine. */
+const bare = (project: string, hostId: string | null | undefined): string => {
+  const name = hostName(hostId)
+  return hostId && name && project.endsWith(` @ ${name}`) ? project.slice(0, -(name.length + 3)) : project
+}
+const hostTag = (hostId: string | null | undefined): string =>
+  manyHosts() ? `<span class="host-tag">${esc(hostName(hostId))}</span>` : ''
+const hostDot = (hostId: string | null | undefined): string =>
+  manyHosts() ? `<span class="host-dot" style="--hc:${hostColor(hostId)}" title="${esc(hostName(hostId))}"></span>` : ''
+/** Sessions on a paired server can't be shown in this window yet: say so where the click lands. */
+const remoteTitle = (hostId: string | null | undefined): string =>
+  hostId ? ` · on ${hostName(hostId)}: open it from Orca's sidebar` : ''
+function hostLegend(): string {
+  if (!manyHosts()) return ''
+  return `<div class="hosts">${(snap?.hosts ?? [])
+    .map((h) => `<span>${hostDot(h.id)}${esc(h.name)}</span>`)
+    .join('')}</div>`
+}
+
 function rowId(a: AgentRow): string {
   rows.set(a.key, a)
   return esc(a.key)
@@ -215,7 +247,7 @@ function node(a: AgentRow, isSeen: boolean): string {
   const s = STATE[a.state]
   const atHere = sessionIsHere(a)
   return `<button class="node${live(a.state, isSeen)}${atHere ? ' here' : ''}" data-row="${rowId(a)}"
-      title="${esc(`${s.tag} · ${a.title} · ${where(a)}${atHere ? HERE_TITLE : ''}`)}">
+      title="${esc(`${s.tag} · ${a.title} · ${where(a)}${atHere ? HERE_TITLE : ''}${remoteTitle(a.hostId)}`)}">
     ${icon(a.state)}
     <span class="body"><span class="title trunc">${esc(a.title)}</span>${
       a.workspace !== a.project ? `<span class="wt-name trunc">${esc(a.workspace)}</span>` : ''
@@ -231,12 +263,14 @@ function office(o: View['offices'][number]): string {
     o.working ? `${o.working} working` : '',
     o.seen ? `${o.seen} seen` : ''
   ].filter(Boolean)
-  return `<div class="office${o.fresh ? ' hot' : ''}" data-office>
+  const name = bare(o.project, o.hostId)
+  return `<div class="office${o.fresh ? ' hot' : ''}" data-office${hostStyle(o.hostId)}>
     <div class="office-head">
-      <span class="office-icon" style="--c:${color}">${initial(o.project)}</span>
-      <div class="trunc"><b class="trunc">${esc(o.project)}</b><small>${parts.join(' · ')}</small></div>
+      <span class="office-icon" style="--c:${color}">${initial(name)}</span>
+      <div class="trunc"><b class="trunc">${esc(name)}</b><small>${parts.join(' · ')}</small></div>
+      ${hostTag(o.hostId)}
     </div>
-    ${o.sessions.map((a) => node(a, canBeSeen(a) && !!seen[seenKey(a)])).join('')}
+    ${o.sessions.map((a) => node(a, isSeenRow(a, seen))).join('')}
   </div>`
 }
 
@@ -250,9 +284,11 @@ function item(a: AgentRow, isSeen = false): string {
         : a.lastMessage
           ? `“${a.lastMessage}”`
           : null
-  return `<button class="item${live(a.state, isSeen)}" style="--c:${s.color}" data-row="${rowId(a)}">
+  return `<button class="item${live(a.state, isSeen)}" style="--c:${s.color}" data-row="${rowId(a)}"${
+    a.hostId ? ` title="${esc(remoteTitle(a.hostId).slice(3))}"` : ''
+  }>
     <div class="top">${icon(a.state)}<span class="tag">${s.tag}</span><span class="title trunc">${esc(a.title)}</span><span class="ago">${ago(a.since)}</span></div>
-    <div class="sub trunc">${esc(where(a))}</div>
+    <div class="sub trunc">${hostDot(a.hostId)}${esc(where(a))}</div>
     ${prLine(a)}
     ${detail ? `<div class="msg trunc">${esc(detail)}</div>` : ''}
   </button>`
@@ -332,6 +368,7 @@ function overview(view: View): string {
       <svg class="wires" id="wires"></svg>
       <div class="me" id="me"><span class="badge">YOU</span>
         <div><b>You · in command</b><small>${k.sessions} open session${k.sessions === 1 ? '' : 's'}</small></div></div>
+      ${hostLegend()}
       ${
         view.offices.length
           ? `<div class="offices">${view.offices.map(office).join('')}</div>`
@@ -358,10 +395,12 @@ function worktreeGroup(g: ProjectWorktrees): string {
     g.waiting ? `${g.waiting} waiting` : '',
     g.working ? `${g.working} working` : ''
   ].filter(Boolean)
-  return `<section class="wt-group${g.waiting ? ' hot' : ''}">
+  const name = bare(g.project, g.hostId)
+  return `<section class="wt-group${g.waiting ? ' hot' : ''}"${hostStyle(g.hostId)}>
     <div class="office-head wt-head">
-      <span class="office-icon" style="--c:${color}">${initial(g.project)}</span>
-      <div class="trunc"><b class="trunc">${esc(g.project)}</b><small>${parts.join(' · ')}</small></div>
+      <span class="office-icon" style="--c:${color}">${initial(name)}</span>
+      <div class="trunc"><b class="trunc">${esc(name)}</b><small>${parts.join(' · ')}</small></div>
+      ${hostTag(g.hostId)}
     </div>
     ${g.worktrees.map(worktree).join('')}
   </section>`
@@ -461,7 +500,7 @@ function draw(): void {
   const alerts = [
     error ? `<div class="alert" style="--c:var(--c-blocked)">${esc(error)}</div>` : '',
     snap.enrichmentError
-      ? `<div class="alert" style="--c:var(--c-waiting)">No PRs or last messages: “orca worktree ps” failed.</div>`
+      ? `<div class="alert" style="--c:var(--c-waiting)">Some details are missing: ${esc(snap.enrichmentError)}</div>`
       : ''
   ].join('')
   const body =
@@ -515,7 +554,8 @@ function drawWires(): void {
     const x1 = r.left + r.width / 2 - box.left
     const y1 = r.top - box.top
     const mid = (y0 + y1) / 2
-    return `<path d="M${x0},${y0} C${x0},${mid} ${x1},${mid} ${x1},${y1}" />`
+    const hc = el.style.getPropertyValue('--hc')
+    return `<path d="M${x0},${y0} C${x0},${mid} ${x1},${mid} ${x1},${y1}"${hc ? ` style="--hc:${hc}"` : ''} />`
   })
   svg.setAttribute('viewBox', `0 0 ${box.width} ${box.height}`)
   svg.innerHTML = paths.join('')
