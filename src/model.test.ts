@@ -246,7 +246,7 @@ test('chat sessions without a terminal show by their Orca session id; ones Orca 
   )
 })
 
-test('a paired server becomes its own projects, named after the machine', () => {
+test('a paired server\'s workspaces keep their project name and carry the machine', () => {
   const host = { id: 'env-1', name: 'Mac mini' }
   const remote: CliWorktree[] = [
     {
@@ -271,10 +271,12 @@ test('a paired server becomes its own projects, named after the machine', () => 
   const far = buildSnapshot(ws, remote, NOW)
   assert.deepEqual(
     far.working.map((a) => [a.project, a.workspace, a.title, a.workspaceId]),
-    [['shop @ Mac mini', 'feat-a', 'Accept PR C', 'env:env-1|identity:wt2:local:rem']]
+    [['shop', 'feat-a', 'Accept PR C', 'env:env-1|identity:wt2:local:rem']]
   )
   assert.deepEqual(far.waiting.map((a) => [a.terminalId, a.state, a.read]), [['term_9', 'waiting', false]])
   assert.equal(far.worktrees[0].branch, 'feat-a')
+  assert.deepEqual([far.working[0].hostId, far.worktrees[0].hostId], ['env-1', 'env-1'])
+  assert.equal(buildSnapshot(api, cli, NOW).working[0].hostId, null)
 
   const near = buildSnapshot(api, cli, NOW)
   const all = mergeSnapshots([near, far], NOW, 'Mac mini: timeout')

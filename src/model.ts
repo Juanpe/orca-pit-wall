@@ -254,9 +254,8 @@ export function buildSnapshot(
   for (const ws of workspaces) {
     const cw = cli ? cliWorktreeFor(ws, cli) : undefined
     const pool = [...(cw?.agents ?? [])]
-    const baseProject = ws.project ?? cw?.displayName ?? ws.name
-    // A paired server's projects are its own boxes, named after the machine.
-    const project = ws.host ? `${baseProject} @ ${ws.host.name}` : baseProject
+    // One project on several machines is one project: rows carry `hostId` to tell them apart.
+    const project = ws.project ?? cw?.displayName ?? ws.name
     const keyPrefix = ws.host ? `${ws.host.id}|` : ''
     let agentsWaiting = 0
     let agentsWorking = 0

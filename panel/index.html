@@ -100,8 +100,11 @@
       /* The machine a project box, worktree group or session lives on. */
       .office[style*='--hc'], .wt-group[style*='--hc'] { border-left: 3px solid var(--hc);
         background: color-mix(in srgb, var(--hc) 6%, var(--bg)); }
-      .host-tag { font: 600 8.5px var(--mono); color: var(--hc); border: 1px solid color-mix(in srgb, var(--hc) 50%, transparent);
-        border-radius: 3px; padding: 0 3px; margin-left: auto; flex: none; white-space: nowrap; }
+      /* Each row's machine: a thin stripe on its left edge. */
+      .node[style*='--hc'], .wt[style*='--hc'] { box-shadow: inset 2px 0 0 var(--hc); }
+      .host-counts { display: flex; flex-wrap: wrap; gap: 1px 8px; padding: 0 2px 5px; font: 9px var(--mono); color: var(--muted); }
+      .host-counts > span { display: inline-flex; align-items: center; white-space: nowrap; }
+      .host-counts .host-dot { width: 6px; height: 6px; margin-right: 3px; }
       .host-dot { display: inline-block; width: 7px; height: 7px; border-radius: 2px; background: var(--hc); margin-right: 5px; vertical-align: 0; }
       .hosts { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: -14px 0 10px; justify-content: center; font: 9.5px var(--mono); color: var(--muted); }
       .hosts > span { display: inline-flex; align-items: center; position: relative; background: var(--card); padding: 0 4px; border-radius: 3px; }

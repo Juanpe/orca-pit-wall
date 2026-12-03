@@ -88,3 +88,18 @@ test('a finished session Orca marks read counts as seen without opening it here'
   snap.waiting[0].read = true
   assert.deepEqual(buildView(snap, {}).fresh.map((a) => a.key), ['a1'])
 })
+
+test('one project on several machines is one box, counting sessions and worktrees per machine', () => {
+  const now = 1_000_000
+  const snap = sampleSnapshot(now)
+  // A session of the same project, on a paired server.
+  snap.working.push({ ...snap.working[0], key: 'far', project: 'api', workspaceId: 'env:m|x', terminalId: 'orca_session_id:far', hostId: 'm' })
+  snap.worktrees.push({ ...snap.worktrees[1], key: 'far-wt', workspaceId: 'env:m|x', hostId: 'm' })
+  const v = buildView(snap, {})
+  const api = v.offices.filter((o) => o.project === 'api')
+  assert.equal(api.length, 1)
+  assert.deepEqual(api[0].hosts, [{ id: null, count: 1 }, { id: 'm', count: 1 }])
+  const groups = groupWorktrees(snap.worktrees).filter((g) => g.project === 'api')
+  assert.equal(groups.length, 1)
+  assert.deepEqual(groups[0].hosts, [{ id: null, count: 1 }, { id: 'm', count: 1 }])
+})
