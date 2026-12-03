@@ -21,8 +21,12 @@ export type AgentRow = {
   lastMessage: string | null
   /** For working agents: the tool it is running now, e.g. "Bash · npm test". */
   activity: string | null
-  /** Terminal to focus on click; null when Orca no longer has one. */
+  /** Terminal to focus on click (`term_…`), or a chat session's `orca_session_id:…`; null when Orca no longer has one. */
   terminalId: string | null
+  /** Orca itself marks it read (opened in Orca): a finished one counts as seen. */
+  read?: boolean
+  /** The machine it runs on: a paired server's environment id, or null for this machine. */
+  hostId?: string | null
 }
 
 export type PrInfo = {
@@ -47,7 +51,12 @@ export type WorktreeRow = {
   lastActivityAt: number | null
   agentsWaiting: number
   agentsWorking: number
+  /** The machine it lives on: a paired server's environment id, or null for this machine. */
+  hostId?: string | null
 }
+
+/** A machine Pit Wall reads: this one (`id: null`) and each paired Orca server, in a fixed order. */
+export type HostInfo = { id: string | null; name: string }
 
 export type Snapshot = {
   generatedAt: number
@@ -56,6 +65,8 @@ export type Snapshot = {
   worktrees: WorktreeRow[]
   /** Set when `orca worktree ps` could not run: PRs and last messages are missing. */
   enrichmentError: string | null
+  /** Every machine read, this one first; the panel gives each its colour from this order. */
+  hosts?: HostInfo[]
 }
 
 declare module 'orca' {

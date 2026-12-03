@@ -10,11 +10,26 @@ export const seenKey = (a: AgentRow): string => `${a.terminalId}|${a.state}|${a.
 /** Only finished or idle sessions can be put aside; a question or a permission still waits. */
 export const canBeSeen = (a: AgentRow): boolean => a.state === 'done' || a.state === 'idle'
 
+/** Seen here (clicked in the panel) or marked read by Orca; questions and permissions never are. */
+export const isSeenRow = (a: AgentRow, seen: Seen): boolean =>
+  canBeSeen(a) && (a.read === true || seen[seenKey(a)] === true)
+
 /** Most urgent first within a project: permission, question, idle, done, working. */
 const URGENCY: Record<RowState, number> = { blocked: 0, waiting: 1, idle: 2, done: 3, working: 4 }
 
+/** How many rows of a group live on each machine, in the order first met. */
+export type HostCount = { id: string | null; count: number }
+
+function countHost(hosts: HostCount[], id: string | null | undefined): void {
+  const key = id ?? null
+  const found = hosts.find((h) => h.id === key)
+  if (found) found.count++
+  else hosts.push({ id: key, count: 1 })
+}
+
 export type Office = {
   project: string
+  hosts: HostCount[]
   sessions: AgentRow[]
   fresh: number
   working: number
@@ -31,7 +46,7 @@ export type View = {
 }
 
 export function buildView(snap: Snapshot, seen: Seen): View {
-  const isSeen = (a: AgentRow) => canBeSeen(a) && seen[seenKey(a)] === true
+  const isSeen = (a: AgentRow) => isSeenRow(a, seen)
   const fresh = snap.waiting.filter((a) => !isSeen(a))
   const looked = snap.waiting.filter(isSeen)
 
@@ -39,10 +54,11 @@ export function buildView(snap: Snapshot, seen: Seen): View {
   for (const a of [...snap.waiting, ...snap.working]) {
     let office = byProject.get(a.project)
     if (!office) {
-      office = { project: a.project, sessions: [], fresh: 0, working: 0, seen: 0 }
+      office = { project: a.project, hosts: [], sessions: [], fresh: 0, working: 0, seen: 0 }
       byProject.set(a.project, office)
     }
     office.sessions.push(a)
+    countHost(office.hosts, a.hostId)
     if (a.state === 'working') office.working++
     else if (isSeen(a)) office.seen++
     else office.fresh++
@@ -94,6 +110,7 @@ export function pruneSeen(snap: Snapshot, seen: Seen): Seen | null {
 
 export type ProjectWorktrees = {
   project: string
+  hosts: HostCount[]
   worktrees: WorktreeRow[]
   waiting: number
   working: number
@@ -105,10 +122,11 @@ export function groupWorktrees(worktrees: WorktreeRow[]): ProjectWorktrees[] {
   for (const w of worktrees) {
     let g = groups.get(w.project)
     if (!g) {
-      g = { project: w.project, worktrees: [], waiting: 0, working: 0, last: 0 }
+      g = { project: w.project, hosts: [], worktrees: [], waiting: 0, working: 0, last: 0 }
       groups.set(w.project, g)
     }
     g.worktrees.push(w)
+    countHost(g.hosts, w.hostId)
     g.waiting += w.agentsWaiting
     g.working += w.agentsWorking
     g.last = Math.max(g.last, w.lastActivityAt ?? 0)

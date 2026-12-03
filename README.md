@@ -41,6 +41,8 @@ Let's get back to work 🙂
 
 - 🚦 **See every session's state:** permission, question, idle, done or working, each with its own icon and color. Only what needs you moves.
 - 🗺 **Org chart:** you → projects → open sessions, with the projects that need you first.
+- 🖥 **Every machine:** sessions on paired Orca servers show too, in their project's box, each machine in its own colour.
+- 💬 **Chat sessions too:** agents Orca runs as chats (e.g. `orca orchestration worker-start`), not only terminal panes.
 - 🎯 **What to do now:** the sessions that have waited on you the longest, with their last message.
 - 👀 **Put seen sessions aside:** finished ones you already opened stop counting as pending, until the agent moves again.
 - 😴 **Catch stuck agents:** sessions Orca still calls "working" but that were cut off show up as idle, waiting on you.
@@ -118,7 +120,15 @@ With *Reduce motion* turned on in macOS, nothing moves.
   tool in progress) the worker adds by running `orca worktree ps --json`
   (read-only, cached for 4 s). If that fails, the panel keeps working and
   warns that those details are missing.
-- Agents without an open terminal (closed sessions) are left out.
+- Agents without an open terminal or chat (closed sessions) are left out. A chat session
+  counts while Orca still lists it (`activity.listed` in `orca worktree ps`); a finished one
+  stays for 2 hours, then lives on in Orca's sidebar under Done.
+- **Seen:** a finished session counts as seen once you open it here, or once Orca marks it read.
+- **Paired servers:** the plugin API lists only this machine's workspaces, so Pit Wall reads
+  each server from `orca environment list` with `orca worktree ps --environment <id> --json`.
+  A project on several machines stays one box: each row gets a stripe in its machine's colour,
+  and the box lists how many sessions run on each machine. A session on a server can't be shown
+  in this window yet: open it from Orca's sidebar.
 - **Idle:** the API sometimes still says "working" after a session was cut
   off without telling Orca (Esc, Ctrl-C, a half-finished exit). If
   `orca worktree ps` doesn't see that agent working, Pit Wall shows it as
@@ -136,7 +146,7 @@ With *Reduce motion* turned on in macOS, nothing moves.
 
 | Access | Why |
 | --- | --- |
-| `trusted-worker` | Its own Node process, to read Orca and run `orca worktree ps` |
+| `trusted-worker` | Its own Node process, to read Orca and run `orca worktree ps` and `orca environment list` |
 | `workspace:read` | List your worktrees and the agents in them |
 | `agent:read` | Refresh the moment an agent changes state |
 | `workspace:write` | Only `terminal.focus` and `workspace.open`, when you click |

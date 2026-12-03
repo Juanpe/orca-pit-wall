@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { buildSnapshot, flatten, type ApiWorkspace, type CliWorktree } from './model'
+import { buildSnapshot, flatten, mergeSnapshots, workspacesFromCli, type ApiWorkspace, type CliWorktree } from './model'
 
 const NOW = 1_000_000_000
 
@@ -206,4 +206,122 @@ test('cleanTitle drops Claude markup from session titles', async () => {
   assert.equal(cleanTitle('<local-command-caveat>Caveat: x</local-command-caveat> Revisar PR'), 'Revisar PR')
   assert.equal(cleanTitle('<command-name>/clear</command-name>'), null)
   assert.equal(cleanTitle('Categoría TOP'), 'Categoría TOP')
+})
+
+test('chat sessions without a terminal show by their Orca session id; ones Orca closed stay out', () => {
+  const ws: ApiWorkspace[] = [
+    {
+      id: 'identity:wt2:local:chat',
+      kind: 'worktree',
+      name: 'ops-plan',
+      project: 'shop',
+      branch: 'ops-plan',
+      status: null,
+      agents: [
+        { terminalId: null, title: null, agent: 'codex', state: 'working', stateStartedAt: NOW - 10_000, task: { title: 'Check prod' } },
+        { terminalId: null, title: null, agent: 'codex', state: 'done', stateStartedAt: NOW - 50_000 },
+        { terminalId: null, title: null, agent: 'claude', state: 'done', stateStartedAt: NOW - 70_000 }
+      ]
+    }
+  ]
+  const c: CliWorktree[] = [
+    {
+      worktreeId: 'r::/p',
+      identity: { key: 'wt2:local:chat' },
+      agents: [
+        { address: 'orca_session_id:w', state: 'working', stateStartedAt: NOW - 10_000, toolName: 'Bash', toolInput: 'ls', activity: { listed: true, status: 'working', unread: true } },
+        { address: 'orca_session_id:d', state: 'done', stateStartedAt: NOW - 50_000, activity: { listed: true, status: 'done', unread: false } },
+        { address: 'orca_session_id:x', state: 'done', stateStartedAt: NOW - 70_000, activity: { listed: false } }
+      ]
+    }
+  ]
+  const snap = buildSnapshot(ws, c, NOW)
+  assert.deepEqual(
+    snap.working.map((a) => [a.title, a.terminalId, a.activity]),
+    [['Check prod', 'orca_session_id:w', 'Bash · ls']]
+  )
+  assert.deepEqual(
+    snap.waiting.map((a) => [a.terminalId, a.state, a.read]),
+    [['orca_session_id:d', 'done', true]]
+  )
+})
+
+test('a paired server\'s workspaces keep their project name and carry the machine', () => {
+  const host = { id: 'env-1', name: 'Mac mini' }
+  const remote: CliWorktree[] = [
+    {
+      worktreeId: 'r::/home/w/a',
+      workspaceKind: 'git',
+      repo: 'shop',
+      path: '/home/w/a',
+      branch: 'refs/heads/feat-a',
+      displayName: 'feat-a',
+      address: { worktree: 'identity:wt2:local:rem' },
+      lastActivityAt: NOW - 1_000,
+      agents: [
+        { address: 'orca_session_id:r1', agentType: 'codex', state: 'working', stateStartedAt: NOW - 2_000, activity: { listed: true, title: 'Accept PR C' } },
+        { address: 'term_9', agentType: 'claude', state: 'waiting', stateStartedAt: NOW - 9_000, activity: { listed: true, unread: true } }
+      ]
+    },
+    { worktreeId: 'r::/home/w/old', isArchived: true, agents: [] }
+  ]
+  const ws = workspacesFromCli(remote, host)
+  assert.equal(ws.length, 1)
+  assert.equal(ws[0].id, 'env:env-1|identity:wt2:local:rem')
+  const far = buildSnapshot(ws, remote, NOW)
+  assert.deepEqual(
+    far.working.map((a) => [a.project, a.workspace, a.title, a.workspaceId]),
+    [['shop', 'feat-a', 'Accept PR C', 'env:env-1|identity:wt2:local:rem']]
+  )
+  assert.deepEqual(far.waiting.map((a) => [a.terminalId, a.state, a.read]), [['term_9', 'waiting', false]])
+  assert.equal(far.worktrees[0].branch, 'feat-a')
+  assert.deepEqual([far.working[0].hostId, far.worktrees[0].hostId], ['env-1', 'env-1'])
+  assert.equal(buildSnapshot(api, cli, NOW).working[0].hostId, null)
+
+  const near = buildSnapshot(api, cli, NOW)
+  const all = mergeSnapshots([near, far], NOW, 'Mac mini: timeout')
+  assert.equal(all.working.length, near.working.length + 1)
+  assert.equal(all.worktrees.length, near.worktrees.length + 1)
+  assert.equal(all.enrichmentError, 'Mac mini: timeout')
+  // Merged rows keep the order the panel expects: most recently started first.
+  assert.ok(all.working.every((a, i) => i === 0 || all.working[i - 1].since >= a.since))
+})
+
+test('a PR linked by number alone still makes a JSON-safe row', () => {
+  const host = { id: 'e', name: 'NAS' }
+  const remote: CliWorktree[] = [{ worktreeId: 'r::/a', repo: 'x', linkedPR: { number: 4, state: 'unknown' }, agents: [] }]
+  const snap = buildSnapshot(workspacesFromCli(remote, host), remote, NOW)
+  assert.deepEqual(snap.worktrees[0].pr, { number: 4, state: 'unknown', title: '#4', url: null, checks: null, passed: 0, total: 0 })
+  assert.equal(JSON.stringify(snap).includes('undefined'), false)
+})
+
+test('finished chat sessions leave the board after a while; finished terminals stay', () => {
+  const ws: ApiWorkspace[] = [
+    {
+      id: 'identity:wt2:local:bot',
+      kind: 'folder',
+      name: 'PM bot',
+      project: 'PM bot',
+      branch: null,
+      status: null,
+      agents: [
+        { terminalId: null, title: null, agent: 'claude', state: 'done', stateStartedAt: NOW - 30 * 60_000 },
+        { terminalId: null, title: null, agent: 'claude', state: 'done', stateStartedAt: NOW - 5 * 3_600_000 },
+        { terminalId: 'term_old', title: 'Old', agent: 'claude', state: 'done', stateStartedAt: NOW - 6 * 3_600_000 }
+      ]
+    }
+  ]
+  const c: CliWorktree[] = [
+    {
+      worktreeId: 'b',
+      identity: { key: 'wt2:local:bot' },
+      agents: [
+        { address: 'orca_session_id:recent', state: 'done', stateStartedAt: NOW - 30 * 60_000 },
+        { address: 'orca_session_id:old', state: 'done', stateStartedAt: NOW - 5 * 3_600_000 },
+        { address: 'term_old', state: 'done', stateStartedAt: NOW - 6 * 3_600_000 }
+      ]
+    }
+  ]
+  const snap = buildSnapshot(ws, c, NOW)
+  assert.deepEqual(snap.waiting.map((a) => a.terminalId), ['term_old', 'orca_session_id:recent'])
 })

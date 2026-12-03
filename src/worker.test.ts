@@ -62,3 +62,22 @@ test('open falls back to the workspace when the terminal is gone', async () => {
   assert.deepEqual(host.callsOf('workspace.open')[0], { workspaceId: 'w1' })
   await worker.deactivate()
 })
+
+test('a chat session opens its workspace: it has no terminal to focus', async () => {
+  const host = mockHost({ results: { 'workspace.open': { opened: true } } })
+  const worker = await mountWorker(main, { host })
+  await worker.request('open', { workspaceId: 'w1', terminalId: 'orca_session_id:abc' })
+  assert.equal(host.callsOf('terminal.focus').length, 0)
+  assert.deepEqual(host.callsOf('workspace.open')[0], { workspaceId: 'w1' })
+  await worker.deactivate()
+})
+
+test('a paired server session is not opened in this window', async () => {
+  const host = mockHost({ results: {} })
+  const worker = await mountWorker(main, { host })
+  const answer = await worker.request('open', { workspaceId: 'env:e1|identity:wt2:local:x', terminalId: 'term_9' })
+  assert.deepEqual(answer, { ok: false })
+  assert.equal(host.callsOf('terminal.focus').length, 0)
+  assert.equal(host.callsOf('workspace.open').length, 0)
+  await worker.deactivate()
+})

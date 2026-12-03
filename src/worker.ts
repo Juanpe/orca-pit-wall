@@ -1,10 +1,11 @@
 // Pit Wall's worker. Read-only: it reads workspaces and agents through the plugin API and,
 // for what the API does not expose (PRs, checks, session titles, last messages), runs
-// `orca worktree ps --json`. The only action it takes is showing a workspace or terminal
-// when the person clicks a row.
+// `orca worktree ps --json`. Paired Orca servers (`orca environment list`), which the API does
+// not list, are read with `orca worktree ps --environment <id> --json`. The only action it takes
+// is showing a workspace or terminal when the person clicks a row.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { execFile } from 'node:child_process'
-import { buildSnapshot, type ApiWorkspace, type CliWorktree } from './model'
+import { buildSnapshot, mergeSnapshots, workspacesFromCli, type ApiWorkspace, type CliWorktree, type HostRef } from './model'
 import type { Snapshot } from './protocol'
 
 declare const process: { env: Record<string, string | undefined> }
@@ -18,27 +19,42 @@ const CLI_TIMEOUT_MS = 8000
 /** The panel refreshes every few seconds; the CLI answer is reused within this window. */
 const CLI_CACHE_MS = 4000
 const AGENT_CALLS_IN_PARALLEL = 6
+/** Paired servers rarely change; the list is read again after this. */
+const ENV_CACHE_MS = 60_000
+/** Remote workspace ids carry their server: `env:<environment id>|<worktree selector>`. */
+const REMOTE_PREFIX = 'env:'
+/** What the legend calls this machine. */
+const LOCAL_NAME = 'This Mac'
 
 type CliResult = { worktrees: CliWorktree[] | null; error: string | null }
 
-function runCli(bin: string): Promise<CliWorktree[]> {
+function runJson(bin: string, args: string[]): Promise<any> {
   return new Promise((resolve, reject) => {
-    execFile(
-      bin,
-      ['worktree', 'ps', '--json'],
-      { timeout: CLI_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024 },
-      (error, stdout) => {
-        if (error) return reject(error)
-        try {
-          const parsed = JSON.parse(stdout)
-          if (!parsed?.ok) return reject(new Error(parsed?.error?.message ?? 'orca worktree ps failed'))
-          resolve(parsed.result?.worktrees ?? [])
-        } catch (e) {
-          reject(e)
-        }
+    execFile(bin, [...args, '--json'], { timeout: CLI_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024 }, (error, stdout) => {
+      if (error) return reject(error)
+      try {
+        const parsed = JSON.parse(stdout)
+        if (!parsed?.ok) return reject(new Error(parsed?.error?.message ?? `orca ${args.join(' ')} failed`))
+        resolve(parsed.result)
+      } catch (e) {
+        reject(e)
       }
-    )
+    })
   })
+}
+
+async function runCli(bin: string, environment?: string): Promise<CliWorktree[]> {
+  const env = environment ? ['--environment', environment] : []
+  const result = await runJson(bin, ['worktree', 'ps', ...env])
+  return result?.worktrees ?? []
+}
+
+/** `env:<id>|<selector>` → its parts; null for a workspace of this machine. */
+function parseRemote(workspaceId: string): { environment: string; selector: string } | null {
+  if (!workspaceId.startsWith(REMOTE_PREFIX)) return null
+  const bar = workspaceId.indexOf('|')
+  if (bar < 0) return null
+  return { environment: workspaceId.slice(REMOTE_PREFIX.length, bar), selector: workspaceId.slice(bar + 1) }
 }
 
 async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -83,6 +99,52 @@ export default function activate(orca: OrcaWorkerApi): void {
     return result
   }
 
+  let envCache: { at: number; hosts: HostRef[] } | null = null
+
+  async function environments(): Promise<HostRef[]> {
+    if (envCache && Date.now() - envCache.at < ENV_CACHE_MS) return envCache.hosts
+    let hosts: HostRef[] = []
+    try {
+      const result = await runJson(workingBin ?? cliCandidates()[0], ['environment', 'list'])
+      hosts = (result?.environments ?? [])
+        .filter((e: { id?: unknown; name?: unknown }) => typeof e?.id === 'string')
+        .map((e: { id: string; name?: string }) => ({ id: e.id, name: e.name || e.id }))
+    } catch (e) {
+      orca.log(`orca environment list failed: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    envCache = { at: Date.now(), hosts }
+    return hosts
+  }
+
+  const remoteCache = new Map<string, { at: number; result: CliResult }>()
+
+  /** One paired server's worktrees; a server that is offline only adds an error. */
+  async function remote(host: HostRef): Promise<CliResult> {
+    const cached = remoteCache.get(host.id)
+    if (cached && Date.now() - cached.at < CLI_CACHE_MS) return cached.result
+    let result: CliResult
+    try {
+      result = { worktrees: await runCli(workingBin ?? cliCandidates()[0], host.id), error: null }
+    } catch (e) {
+      result = { worktrees: null, error: `${host.name}: ${e instanceof Error ? e.message : String(e)}` }
+    }
+    remoteCache.set(host.id, { at: Date.now(), result })
+    return result
+  }
+
+  async function remotes(): Promise<{ parts: Snapshot[]; errors: string[]; hosts: HostRef[] }> {
+    const hosts = await environments()
+    const answers = await Promise.all(hosts.map(async (h) => ({ h, r: await remote(h) })))
+    const parts: Snapshot[] = []
+    const errors: string[] = []
+    const now = Date.now()
+    for (const { h, r } of answers) {
+      if (r.error) errors.push(r.error)
+      if (r.worktrees) parts.push(buildSnapshot(workspacesFromCli(r.worktrees, h), r.worktrees, now))
+    }
+    return { parts, errors, hosts }
+  }
+
   async function workspaces(): Promise<ApiWorkspace[]> {
     const { workspaces } = await orca.host.call('workspace.list', { includeStatus: true })
     return mapLimit(workspaces, AGENT_CALLS_IN_PARALLEL, async (w) => {
@@ -102,12 +164,22 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   orca.panels.handle('snapshot', async (): Promise<Snapshot> => {
-    const [ws, enrichment] = await Promise.all([workspaces(), cli()])
-    return buildSnapshot(ws, enrichment.worktrees, Date.now(), enrichment.error)
+    const [ws, enrichment, far] = await Promise.all([workspaces(), cli(), remotes()])
+    const now = Date.now()
+    const local = buildSnapshot(ws, enrichment.worktrees, now, enrichment.error)
+    const errors = [enrichment.error, ...far.errors].filter((e): e is string => !!e)
+    const hosts = [{ id: null, name: LOCAL_NAME }, ...far.hosts]
+    return mergeSnapshots([local, ...far.parts], now, errors.length ? errors.join('; ') : null, hosts)
   })
 
   orca.panels.handle('open', async ({ workspaceId, terminalId }) => {
-    if (terminalId) {
+    if (parseRemote(workspaceId)) {
+      // Neither the plugin API nor the CLI can show a paired server's workspace in this window yet
+      // (`orca worktree activate --environment` answers ok but the window stays where it is).
+      orca.log(`cannot open ${workspaceId} from here: it lives on a paired Orca server`)
+      return { ok: false }
+    }
+    if (terminalId?.startsWith('term_')) {
       try {
         const { focused } = await orca.host.call('terminal.focus', { terminalId })
         if (focused) return { ok: true }

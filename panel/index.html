@@ -24,6 +24,13 @@
         --c-working: #38bdf8;
         --c-me: #fbbf24;
         --wire: color-mix(in srgb, var(--c-done) 55%, transparent);
+        /* One colour per machine, kept apart from the state colours above. */
+        --h-0: #a78bfa;
+        --h-1: #f472b6;
+        --h-2: #2dd4bf;
+        --h-3: #fb923c;
+        --h-4: #a3e635;
+        --h-5: #e879f9;
       }
       html.light {
         --c-blocked: #dc2626;
@@ -33,6 +40,12 @@
         --c-working: #0369a1;
         --c-me: #b45309;
         --wire: color-mix(in srgb, var(--c-done) 45%, transparent);
+        --h-0: #6d28d9;
+        --h-1: #be185d;
+        --h-2: #0f766e;
+        --h-3: #c2410c;
+        --h-4: #4d7c0f;
+        --h-5: #a21caf;
       }
 
       * { box-sizing: border-box; }
@@ -71,6 +84,7 @@
         background: var(--card); padding: 12px 8px 10px; }
       .wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
       .wires path { fill: none; stroke: var(--wire); stroke-width: 1.2; }
+      .wires path[style] { stroke: color-mix(in srgb, var(--hc) 65%, transparent); }
       .me { position: relative; margin: 0 auto 26px; width: max-content; max-width: 80%; border: 1px solid color-mix(in srgb, var(--c-me) 60%, transparent);
         background: color-mix(in srgb, var(--c-me) 10%, var(--card)); border-radius: 7px; padding: 6px 10px; display: flex; gap: 8px; align-items: center; }
       .me .badge { width: 22px; height: 22px; border-radius: 5px; display: grid; place-items: center; font: 700 9px var(--mono);
@@ -83,6 +97,17 @@
         grid-auto-rows: 2px; column-gap: 8px; align-items: start; }
       .office { position: relative; border: 1px dashed var(--line); border-radius: 7px; padding: 6px; background: var(--bg); min-width: 0; }
       .office.hot { border-style: solid; border-color: color-mix(in srgb, var(--c-waiting) 55%, var(--line)); }
+      /* The machine a project box, worktree group or session lives on. */
+      .office[style*='--hc'], .wt-group[style*='--hc'] { border-left: 3px solid var(--hc);
+        background: color-mix(in srgb, var(--hc) 6%, var(--bg)); }
+      /* Each row's machine: a thin stripe on its left edge. */
+      .node[style*='--hc'], .wt[style*='--hc'] { box-shadow: inset 2px 0 0 var(--hc); }
+      .host-counts { display: flex; flex-wrap: wrap; gap: 1px 8px; padding: 0 2px 5px; font: 9px var(--mono); color: var(--muted); }
+      .host-counts > span { display: inline-flex; align-items: center; white-space: nowrap; }
+      .host-counts .host-dot { width: 6px; height: 6px; margin-right: 3px; }
+      .host-dot { display: inline-block; width: 7px; height: 7px; border-radius: 2px; background: var(--hc); margin-right: 5px; vertical-align: 0; }
+      .hosts { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: -14px 0 10px; justify-content: center; font: 9.5px var(--mono); color: var(--muted); }
+      .hosts > span { display: inline-flex; align-items: center; position: relative; background: var(--card); padding: 0 4px; border-radius: 3px; }
       .office-head { display: flex; align-items: center; gap: 6px; padding: 0 2px 5px; min-width: 0; }
       .office-icon { width: 18px; height: 18px; border-radius: 4px; flex: none; display: grid; place-items: center; font: 700 9px var(--mono);
         background: color-mix(in srgb, var(--c) 22%, transparent); color: var(--c); }
