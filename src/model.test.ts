@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { buildSnapshot, flatten, type ApiWorkspace, type CliWorktree } from './model'
+import { buildSnapshot, flatten, mergeSnapshots, remoteSnapshot, workspacesFromCli, type ApiWorkspace, type CliWorktree } from './model'
 
 const NOW = 1_000_000_000
 
@@ -254,4 +254,90 @@ test('cleanTitle drops Claude markup from session titles', async () => {
   assert.equal(cleanTitle('<local-command-caveat>Caveat: x</local-command-caveat> Revisar PR'), 'Revisar PR')
   assert.equal(cleanTitle('<command-name>/clear</command-name>'), null)
   assert.equal(cleanTitle('Categoría TOP'), 'Categoría TOP')
+})
+
+test('a PR linked by number alone still gives a JSON snapshot', () => {
+  const ws: ApiWorkspace[] = [
+    { id: 'identity:k1', kind: 'worktree', name: 'fix', project: 'api', branch: 'fix', status: null, agents: [] }
+  ]
+  const cli: CliWorktree[] = [{ worktreeId: 'r::/fix', identity: { key: 'k1' }, linkedPR: { number: 4, state: 'unknown' } }]
+  const snap = buildSnapshot(ws, cli, NOW)
+  assert.deepEqual(snap.worktrees[0].pr, {
+    number: 4,
+    state: 'unknown',
+    title: '#4',
+    url: null,
+    checks: null,
+    passed: 0,
+    total: 0
+  })
+  const noState = buildSnapshot(ws, [{ ...cli[0], linkedPR: { number: 7 } }], NOW)
+  assert.equal(noState.worktrees[0].pr?.state, 'unknown')
+  assert.deepEqual(JSON.parse(JSON.stringify(snap)), snap)
+})
+
+const serverRows: CliWorktree[] = [
+  {
+    worktreeId: 'repo1::/srv/api-fix',
+    identity: { key: 'wt2:host:abc' },
+    repo: 'api',
+    displayName: 'api-fix',
+    branch: 'refs/heads/fix/thing',
+    lastActivityAt: NOW - 1_000,
+    agents: [
+      { address: 'term_r1', state: 'working', stateStartedAt: NOW - 2_000, agentType: 'claude', taskTitle: 'Fix it', activity: { listed: true } },
+      // A headless worker Orca still runs there.
+      {
+        address: 'orca_session_id:w1',
+        state: 'done',
+        stateStartedAt: NOW - 3_000,
+        agentType: 'claude',
+        conversationName: 'Worker',
+        structuredHostOwned: true,
+        activity: { listed: true }
+      },
+      // Closed: Orca no longer lists it.
+      { address: 'term_old', state: 'done', stateStartedAt: NOW - 9_000, activity: { listed: false } }
+    ]
+  },
+  { worktreeId: 'f::/srv/notes', workspaceKind: 'folder-workspace', path: '/srv/notes', agents: [] },
+  { worktreeId: 'gone', isArchived: true }
+]
+
+test("a paired server's workspaces are built from its CLI rows", () => {
+  const ws = workspacesFromCli(serverRows, 'colima')
+  assert.deepEqual(
+    ws.map((w) => [w.id, w.kind, w.name, w.project, w.agents.length]),
+    [
+      ['identity:wt2:host:abc', 'worktree', 'api-fix', 'api @ colima', 2],
+      ['f::/srv/notes', 'folder', 'notes', 'notes @ colima', 0]
+    ]
+  )
+})
+
+test("a paired server's sessions and worktrees show with its name and ids of their own", () => {
+  const remote = remoteSnapshot({ id: 'e1', name: 'colima' }, serverRows, NOW)
+  assert.deepEqual(
+    remote.working.map((a) => [a.title, a.project, a.host, a.terminalId, a.sessionId, a.workspaceId]),
+    [['Fix it', 'api @ colima', 'colima', null, 'term_r1', 'remote:e1:identity:wt2:host:abc']]
+  )
+  assert.deepEqual(
+    remote.waiting.map((a) => [a.title, a.state, a.headless, a.host]),
+    [['Worker', 'done', true, 'colima']]
+  )
+  assert.deepEqual(
+    remote.worktrees.map((w) => [w.name, w.branch, w.host, w.agentsWorking, w.agentsWaiting]),
+    [
+      ['api-fix', 'fix/thing', 'colima', 1, 1],
+      ['notes', null, 'colima', 0, 0]
+    ]
+  )
+
+  const local = buildSnapshot(api, null, NOW)
+  const merged = mergeSnapshots(local, [remote])
+  assert.equal(merged.working.length, local.working.length + 1)
+  assert.equal(merged.worktrees.length, local.worktrees.length + 2)
+  // Most recently started first, across machines.
+  assert.deepEqual(merged.working.map((a) => a.since), [...merged.working.map((a) => a.since)].sort((a, b) => b - a))
+  assert.equal(new Set(merged.worktrees.map((w) => w.key)).size, merged.worktrees.length)
 })

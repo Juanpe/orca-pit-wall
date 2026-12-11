@@ -71,3 +71,35 @@ test('open shows the workspace of a headless worker, which has no terminal', asy
   assert.deepEqual(host.callsOf('workspace.open')[0], { workspaceId: 'w1' })
   await worker.deactivate()
 })
+
+test('snapshot adds the paired servers that answer and skips the ones that fail or are slow', async () => {
+  const env = (globalThis as unknown as { process: { env: Record<string, string> } }).process.env
+  const before = env.PIT_WALL_ORCA_BIN
+  env.PIT_WALL_ORCA_BIN = new URL('./testdata/fake-orca.mjs', import.meta.url).pathname
+  env.PIT_WALL_REMOTE_TIMEOUT_MS = '1000'
+  try {
+    const host = mockHost({ results: { 'workspace.list': workspaces, 'agents.list': agents, 'workspace.open': { opened: true } } })
+    const worker = await mountWorker(main, { host })
+    const started = Date.now()
+    const snap = await worker.request('snapshot')
+    assert.ok(Date.now() - started < 4000, 'a slow server does not hold up the snapshot')
+    // Survives the trip to the panel: a PR linked by number alone has no `undefined` fields.
+    assert.deepEqual(JSON.parse(JSON.stringify(snap)), snap)
+    assert.deepEqual(
+      snap.working.map((a) => [a.project, a.workspace, a.title, a.host, a.terminalId]),
+      [['api @ colima', 'api-fix', 'Fix the thing', 'colima', null]]
+    )
+    const remote = snap.worktrees.find((w) => w.host === 'colima')
+    assert.equal(remote?.pr?.title, '#4')
+    assert.equal(snap.worktrees.length, 2)
+    assert.equal(snap.enrichmentError, null)
+    // Orca can't show a paired server's workspace here yet: open does nothing.
+    const answer = await worker.request('open', { workspaceId: snap.working[0].workspaceId })
+    assert.deepEqual(answer, { ok: false })
+    assert.equal(host.callsOf('workspace.open').length, 0)
+    await worker.deactivate()
+  } finally {
+    env.PIT_WALL_ORCA_BIN = before
+    delete env.PIT_WALL_REMOTE_TIMEOUT_MS
+  }
+})

@@ -2,7 +2,7 @@
 // who is waiting on you, and every worktree. It reads everything from the plugin's worker.
 import '../src/protocol'
 import type { FrameEvents } from 'orca/frame'
-import type { AgentRow, PrInfo, RowState, Snapshot, WorktreeRow } from '../src/protocol'
+import { isRemoteWorkspace, type AgentRow, type PrInfo, type RowState, type Snapshot, type WorktreeRow } from '../src/protocol'
 import { short } from '../src/time'
 import {
   buildView,
@@ -98,12 +98,15 @@ function openRow(row: AgentRow): void {
   if (canBeSeen(row) && !seen[seenKey(row)]) {
     void saveSeen({ ...seen, [seenKey(row)]: true }).then(render)
   }
+  // A paired server's session can't be shown in this window yet: it only counts as seen.
+  if (row.host) return render()
   lastOpened = row.sessionId
   open(row.workspaceId, row.terminalId)
   render()
 }
 
 function open(workspaceId: string, terminalId?: string | null): void {
+  if (isRemoteWorkspace(workspaceId)) return
   const input = terminalId ? { workspaceId, terminalId } : { workspaceId }
   orca.plugin.request('open', input).catch((e: unknown) => {
     error = `Could not open: ${e instanceof Error ? e.message : String(e)}`
@@ -194,7 +197,12 @@ const isNew = (a: AgentRow, isSeen: boolean): boolean => a.state === 'done' && !
 const NEW = '<span class="new">NEW</span>'
 /** A headless session Orca runs as a worker: no terminal, a click opens its workspace. */
 const WORKER = '<span class="worker" title="Headless worker: no terminal, opens its workspace">WORKER</span>'
-const worker = (a: AgentRow): string => (a.headless ? WORKER : '')
+/** A session or worktree on a paired Orca server: its name, and no click (Orca can't show it here yet). */
+const hostTag = (host: string | undefined): string =>
+  host
+    ? `<span class="worker" title="${esc(`On ${host}, a paired Orca server: open it from Orca's sidebar`)}">${esc(host.toUpperCase())}</span>`
+    : ''
+const worker = (a: AgentRow): string => (a.headless ? WORKER : '') + hostTag(a.host)
 
 const PR_GLYPH =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M6 9v12"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/></svg>'
@@ -309,7 +317,7 @@ function worktree(w: WorktreeRow): string {
   return `<button class="wt${isHere(w.workspaceId)}" data-ws="${esc(w.workspaceId)}"${
     w.workspaceId === here ? ` title="${esc(w.name + HERE_TITLE)}"` : ''
   }>
-    <div class="top"><span class="name trunc">${esc(w.name)}</span><span class="ago">${ago(w.lastActivityAt)}</span></div>
+    <div class="top"><span class="name trunc">${esc(w.name)}</span>${hostTag(w.host)}<span class="ago">${ago(w.lastActivityAt)}</span></div>
     ${sub ? `<div class="muted trunc">${esc(sub)}</div>` : ''}
     ${chips.length ? `<div class="chips">${chips.join('')}</div>` : ''}
   </button>`

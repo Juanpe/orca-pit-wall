@@ -1,7 +1,8 @@
 // Pure logic: joins what the plugin API reports with what `orca worktree ps --json` adds
 // (PRs, session titles, last messages), and sorts it into the panel's sections.
 // No Orca calls here, so src/model.test.ts can feed it fixtures.
-import type { AgentRow, AgentState, PrInfo, Snapshot, WorktreeRow } from './protocol'
+import { REMOTE_PREFIX, type AgentRow, type AgentState, type PrInfo, type Snapshot, type WorktreeRow } from './protocol'
+export { isRemoteWorkspace } from './protocol'
 
 /** A `workspace.list` row with its `agents.list` answer. */
 export type ApiWorkspace = {
@@ -28,11 +29,19 @@ export type ApiAgent = {
 export type CliWorktree = {
   worktreeId: string
   displayName?: string
+  /** The project's name; with `path`, `branch` and `workspaceKind`, used to build a paired server's workspaces. */
+  repo?: string | null
+  path?: string | null
+  branch?: string | null
+  workspaceKind?: string | null
+  isArchived?: boolean
+  status?: string | null
   identity?: { key?: string } | null
   linkedPR?: {
     number: number
-    state: string
-    title: string
+    /** A paired server can link a PR by number alone: `{ number, state: "unknown" }`. */
+    state?: string | null
+    title?: string | null
     url?: string | null
     checksStatus?: string | null
     checksSummary?: { passed?: number; total?: number } | null
@@ -44,6 +53,8 @@ export type CliWorktree = {
 export type CliAgent = {
   address?: string
   state?: string
+  agentType?: string | null
+  displayName?: string | null
   stateStartedAt?: number
   conversationName?: string | null
   taskTitle?: string | null
@@ -91,8 +102,8 @@ function cliWorktreeFor(ws: ApiWorkspace, cli: CliWorktree[]): CliWorktree | und
 }
 
 function matchAgent(agent: ApiAgent, pool: CliAgent[]): CliAgent | undefined {
-  if (agent.terminalId) {
-    const exact = pool.find((c) => c.address === agent.terminalId)
+  for (const id of [agent.terminalId, agent.sessionId]) {
+    const exact = id ? pool.find((c) => c.address === id) : undefined
     if (exact) return exact
   }
   let best: CliAgent | undefined
@@ -123,8 +134,9 @@ function prInfo(pr: CliWorktree['linkedPR']): PrInfo | null {
   const checks = pr.checksStatus
   return {
     number: pr.number,
-    state: pr.state,
-    title: pr.title,
+    // Every field must be JSON: an `undefined` title made the whole snapshot fail to reach the panel.
+    state: pr.state ?? 'unknown',
+    title: pr.title || `#${pr.number}`,
     url: pr.url && /^https?:\/\//.test(pr.url) ? pr.url : null,
     checks:
       checks === 'success' || checks === 'failure' || checks === 'pending' || checks === 'neutral'
@@ -264,4 +276,67 @@ export function buildSnapshot(
   worktrees.sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0))
 
   return { generatedAt: now, waiting, working, worktrees, enrichmentError }
+}
+
+/** A paired Orca server, from `orca environment list --json`. */
+export type CliEnvironment = { id: string; name: string }
+
+const AGENT_STATES: readonly string[] = ['working', 'blocked', 'waiting', 'done'] satisfies AgentState[]
+
+/**
+ * A paired server's workspaces, built from its `orca worktree ps --environment <id> --json` rows:
+ * the plugin API only lists this machine's. Its projects are named `repo @ server`.
+ */
+export function workspacesFromCli(rows: CliWorktree[], server: string): ApiWorkspace[] {
+  return rows
+    .filter((r) => !r.isArchived)
+    .map((r) => {
+      const name = r.displayName || r.path?.split('/').filter(Boolean).pop() || r.worktreeId
+      return {
+        // The id `cliWorktreeFor` finds this row by again.
+        id: r.identity?.key ? `identity:${r.identity.key}` : r.worktreeId,
+        kind: r.workspaceKind === 'folder-workspace' ? 'folder' : 'worktree',
+        name,
+        project: `${r.repo || name} @ ${server}`,
+        branch: r.branch || null,
+        status: { state: r.status ?? 'inactive', lastActivityAt: r.lastActivityAt ?? null },
+        // No API behind it: an agent Orca no longer lists there is closed.
+        agents: (r.agents ?? [])
+          .filter((a) => a.activity?.listed !== false && !!a.state && AGENT_STATES.includes(a.state))
+          .map((a) => ({
+            terminalId: isTerminal(a.address) ? a.address : null,
+            sessionId: a.address ?? null,
+            title: a.displayName ?? null,
+            agent: a.agentType ?? null,
+            state: a.state as AgentState,
+            stateStartedAt: a.stateStartedAt ?? 0
+          }))
+      } satisfies ApiWorkspace
+    })
+}
+
+
+/** The snapshot of one paired server, its ids made its own and its rows marked with the server's name. */
+export function remoteSnapshot(env: CliEnvironment, rows: CliWorktree[], now: number): Snapshot {
+  const snap = buildSnapshot(workspacesFromCli(rows, env.name), rows, now)
+  const own = (id: string) => `${REMOTE_PREFIX}${env.id}:${id}`
+  // A remote terminal can't be focused from this window.
+  const agent = (a: AgentRow): AgentRow => ({ ...a, key: own(a.key), workspaceId: own(a.workspaceId), terminalId: null, host: env.name })
+  return {
+    ...snap,
+    waiting: snap.waiting.map(agent),
+    working: snap.working.map(agent),
+    worktrees: snap.worktrees.map((w) => ({ ...w, key: own(w.key), workspaceId: own(w.workspaceId), host: env.name }))
+  }
+}
+
+/** This machine's snapshot plus the paired servers', sorted as one. */
+export function mergeSnapshots(local: Snapshot, remotes: Snapshot[]): Snapshot {
+  const all = [local, ...remotes]
+  return {
+    ...local,
+    waiting: all.flatMap((s) => s.waiting).sort((a, b) => a.since - b.since),
+    working: all.flatMap((s) => s.working).sort((a, b) => b.since - a.since),
+    worktrees: all.flatMap((s) => s.worktrees).sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0))
+  }
 }
