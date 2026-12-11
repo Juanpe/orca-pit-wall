@@ -21,8 +21,12 @@ export type AgentRow = {
   lastMessage: string | null
   /** For working agents: the tool it is running now, e.g. "Bash · npm test". */
   activity: string | null
-  /** Terminal to focus on click; null when Orca no longer has one. */
+  /** Terminal to focus on click; null for a headless session or when Orca no longer has one. */
   terminalId: string | null
+  /** The session: its terminal, or the `orca_session_id:…` address of a headless one. */
+  sessionId: string
+  /** Runs without a terminal (a worker Orca dispatched): a click opens its workspace. */
+  headless: boolean
 }
 
 export type PrInfo = {

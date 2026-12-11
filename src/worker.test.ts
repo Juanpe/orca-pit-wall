@@ -62,3 +62,12 @@ test('open falls back to the workspace when the terminal is gone', async () => {
   assert.deepEqual(host.callsOf('workspace.open')[0], { workspaceId: 'w1' })
   await worker.deactivate()
 })
+
+test('open shows the workspace of a headless worker, which has no terminal', async () => {
+  const host = mockHost({ results: { 'workspace.open': { opened: true } } })
+  const worker = await mountWorker(main, { host })
+  await worker.request('open', { workspaceId: 'w1' })
+  assert.equal(host.callsOf('terminal.focus').length, 0)
+  assert.deepEqual(host.callsOf('workspace.open')[0], { workspaceId: 'w1' })
+  await worker.deactivate()
+})

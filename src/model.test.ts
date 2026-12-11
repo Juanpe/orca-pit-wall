@@ -201,6 +201,54 @@ test('an agent waiting on a working subagent stays working, though its own turn 
   assert.equal(buildSnapshot(api, cliWith('done'), NOW).waiting[0].state, 'done')
 })
 
+test('a headless worker Orca still runs counts as a session, with no terminal to focus', () => {
+  const api: ApiWorkspace[] = [
+    {
+      id: 'identity:wt2:local:eee',
+      kind: 'worktree',
+      name: 'reportar-merma',
+      project: 'waiter',
+      branch: 'feature/report-waste',
+      status: null,
+      agents: [
+        { terminalId: null, title: null, agent: 'claude', state: 'working', stateStartedAt: NOW - 10_000, task: { title: 'Reportar merma' } },
+        // A worker that finished long ago: Orca no longer runs it.
+        { terminalId: null, title: null, agent: 'claude', state: 'done', stateStartedAt: NOW - 500_000 },
+        // A coordinator Orca keeps out of its own activity list.
+        { terminalId: null, title: null, agent: 'claude', state: 'done', stateStartedAt: NOW - 300_000 }
+      ]
+    }
+  ]
+  const cli: CliWorktree[] = [
+    {
+      worktreeId: 'x',
+      identity: { key: 'wt2:local:eee' },
+      agents: [
+        {
+          address: 'orca_session_id:w1',
+          state: 'working',
+          stateStartedAt: NOW - 10_000,
+          structuredHostOwned: true,
+          activity: { listed: true },
+          toolName: 'Bash',
+          toolInput: 'swift test'
+        },
+        { address: 'orca_session_id:old', state: 'done', stateStartedAt: NOW - 500_000, activity: { listed: true } },
+        { address: 'orca_session_id:boss', state: 'done', stateStartedAt: NOW - 300_000, structuredHostOwned: true, activity: { listed: false } }
+      ]
+    }
+  ]
+  const snap = buildSnapshot(api, cli, NOW)
+  assert.deepEqual(
+    snap.working.map((a) => [a.title, a.terminalId, a.sessionId, a.headless, a.activity]),
+    [['Reportar merma', null, 'orca_session_id:w1', true, 'Bash · swift test']]
+  )
+  assert.deepEqual(snap.waiting, [])
+  assert.deepEqual([snap.worktrees[0].agentsWaiting, snap.worktrees[0].agentsWorking], [0, 1])
+  // Without the CLI nothing says it is alive: it is left out, as before.
+  assert.deepEqual(buildSnapshot(api, null, NOW).working, [])
+})
+
 test('cleanTitle drops Claude markup from session titles', async () => {
   const { cleanTitle } = await import('./model')
   assert.equal(cleanTitle('<local-command-caveat>Caveat: x</local-command-caveat> Revisar PR'), 'Revisar PR')

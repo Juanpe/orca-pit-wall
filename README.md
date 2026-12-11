@@ -96,7 +96,8 @@ Each session's state reads from its icon:
 
 With *Reduce motion* turned on in macOS, nothing moves.
 
-- **Click a session** → focuses its terminal.
+- **Click a session** → focuses its terminal. Headless workers (marked
+  `WORKER`) have none, so it opens their worktree.
 - **Click a session's `#123`** → opens its PR on GitHub. Only sessions whose
   worktree has a PR show it.
 - **Click a worktree or a PR** → opens the worktree.
@@ -118,7 +119,10 @@ With *Reduce motion* turned on in macOS, nothing moves.
   tool in progress) the worker adds by running `orca worktree ps --json`
   (read-only, cached for 4 s). If that fails, the panel keeps working and
   warns that those details are missing.
-- Agents without an open terminal (closed sessions) are left out.
+- Agents without an open terminal (closed sessions) are left out, except
+  headless workers Orca still runs (such as the ones a bot dispatches): their
+  address is `orca_session_id:…` instead of a terminal, and they count like
+  any other session, marked `WORKER`.
 - **Idle:** the API sometimes still says "working" after a session was cut
   off without telling Orca (Esc, Ctrl-C, a half-finished exit). If
   `orca worktree ps` doesn't see that agent working, Pit Wall shows it as

@@ -54,6 +54,10 @@ export type CliAgent = {
   mainAgent?: { state?: string; stateStartedAt?: number } | null
   /** Subagents the session launched. While one works, the session is still working, whatever its own turn says. */
   subagents?: { state?: string; description?: string | null; agentType?: string | null }[] | null
+  /** True while Orca itself runs a headless session (a dispatched worker): it is alive with no terminal. */
+  structuredHostOwned?: boolean
+  /** How Orca's own activity list shows the session; `listed: false` keeps it out of that list. */
+  activity?: { listed?: boolean } | null
 }
 
 const MESSAGE_MAX = 140
@@ -155,6 +159,13 @@ export function cleanTitle(title: string | null | undefined): string | null {
 
 const isTerminal = (id: string | null | undefined): id is string => !!id && id.startsWith('term_')
 
+/**
+ * A headless session Orca runs itself, such as a worker Otto dispatched: no terminal, its address is
+ * `orca_session_id:…`. Only while Orca still owns it and lists it; finished ones linger in the CLI.
+ */
+const isLiveHeadless = (c: CliAgent | undefined): c is CliAgent & { address: string } =>
+  !!c?.address?.startsWith('orca_session_id:') && c.structuredHostOwned === true && c.activity?.listed !== false
+
 export function buildSnapshot(
   workspaces: ApiWorkspace[],
   cli: CliWorktree[] | null,
@@ -181,8 +192,10 @@ export function buildSnapshot(
         : isTerminal(match?.address)
           ? match.address
           : null
-      // An agent with no open terminal is a closed session: nobody is waiting there.
-      if (!terminalId) return
+      // With neither an open terminal nor a live headless session, it is closed: nobody is waiting there.
+      const headless = !terminalId && isLiveHeadless(match)
+      const sessionId = terminalId ?? (headless ? match.address : null)
+      if (!sessionId) return
       const genericTitle = !agent.title || agent.title === 'Claude Code' || agent.title === agent.agent
       const title =
         agent.task?.title ??
@@ -208,7 +221,7 @@ export function buildSnapshot(
       // CLI answered for this workspace and does not see it working, it is idle at its prompt.
       const stale = agent.state === 'working' && !!cw && match?.state !== 'working'
       const row: AgentRow = {
-        key: `${ws.id}|${ws.name}|${terminalId}|${index}`,
+        key: `${ws.id}|${ws.name}|${sessionId}|${index}`,
         state: settled ? settled.state : stale ? 'idle' : agent.state,
         since: settled?.since ?? agent.stateStartedAt,
         project,
@@ -217,7 +230,9 @@ export function buildSnapshot(
         title,
         lastMessage: flatten(match?.lastAssistantMessage),
         activity: agent.state === 'working' && !stale && !settled ? activityOf(match) : null,
-        terminalId
+        terminalId,
+        sessionId,
+        headless
       }
       if (row.state === 'working') {
         agentsWorking++

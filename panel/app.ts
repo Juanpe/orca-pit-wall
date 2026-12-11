@@ -98,7 +98,7 @@ function openRow(row: AgentRow): void {
   if (canBeSeen(row) && !seen[seenKey(row)]) {
     void saveSeen({ ...seen, [seenKey(row)]: true }).then(render)
   }
-  lastOpened = row.terminalId ?? null
+  lastOpened = row.sessionId
   open(row.workspaceId, row.terminalId)
   render()
 }
@@ -142,7 +142,7 @@ function openPr(url: string): void {
 const isHere = (workspaceId: string): string => (workspaceId === here ? ' here' : '')
 /** A session is open now when its workspace is and, if that workspace has several, it was the last opened here. */
 const sessionIsHere = (a: AgentRow): boolean =>
-  a.workspaceId === here && (hereSessions <= 1 || (!!a.terminalId && a.terminalId === lastOpened))
+  a.workspaceId === here && (hereSessions <= 1 || a.sessionId === lastOpened)
 const HERE_TITLE = ' · open now'
 
 // ---------- html helpers ----------
@@ -192,6 +192,9 @@ function icon(state: RowState): string {
 /** A finished session you haven't opened yet. Only the org chart says so: the lists already split new from seen. */
 const isNew = (a: AgentRow, isSeen: boolean): boolean => a.state === 'done' && !isSeen
 const NEW = '<span class="new">NEW</span>'
+/** A headless session Orca runs as a worker: no terminal, a click opens its workspace. */
+const WORKER = '<span class="worker" title="Headless worker: no terminal, opens its workspace">WORKER</span>'
+const worker = (a: AgentRow): string => (a.headless ? WORKER : '')
 
 const PR_GLYPH =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M6 9v12"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/></svg>'
@@ -220,7 +223,7 @@ function node(a: AgentRow, isSeen: boolean): string {
     <span class="body"><span class="title trunc">${esc(a.title)}</span>${
       a.workspace !== a.project ? `<span class="wt-name trunc">${esc(a.workspace)}</span>` : ''
     }${prLine(a)}</span>
-    ${isNew(a, isSeen) ? NEW : ''}<span class="ago">${ago(a.since)}</span>
+    ${worker(a)}${isNew(a, isSeen) ? NEW : ''}<span class="ago">${ago(a.since)}</span>
   </button>`
 }
 
@@ -251,7 +254,7 @@ function item(a: AgentRow, isSeen = false): string {
           ? `“${a.lastMessage}”`
           : null
   return `<button class="item${live(a.state, isSeen)}" style="--c:${s.color}" data-row="${rowId(a)}">
-    <div class="top">${icon(a.state)}<span class="tag">${s.tag}</span><span class="title trunc">${esc(a.title)}</span><span class="ago">${ago(a.since)}</span></div>
+    <div class="top">${icon(a.state)}<span class="tag">${s.tag}</span><span class="title trunc">${esc(a.title)}</span>${worker(a)}<span class="ago">${ago(a.since)}</span></div>
     <div class="sub trunc">${esc(where(a))}</div>
     ${prLine(a)}
     ${detail ? `<div class="msg trunc">${esc(detail)}</div>` : ''}

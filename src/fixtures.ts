@@ -16,7 +16,9 @@ export function sampleSnapshot(now: number): Snapshot {
         title: 'Registrar plataforma del pedido',
         lastMessage: '¿Puedo ejecutar las migraciones contra la base de datos local?',
         activity: null,
-        terminalId: 'term_a1'
+        terminalId: 'term_a1',
+        sessionId: 'term_a1',
+        headless: false
       },
       {
         key: 'a2',
@@ -28,7 +30,9 @@ export function sampleSnapshot(now: number): Snapshot {
         title: 'Categoría TOP en pedidos iOS/Android',
         lastMessage: 'He abierto el PR #143 en borrador; los 6 checks pasan.',
         activity: null,
-        terminalId: 'term_a2'
+        terminalId: 'term_a2',
+        sessionId: 'term_a2',
+        headless: false
       }
     ],
     working: [
@@ -42,7 +46,9 @@ export function sampleSnapshot(now: number): Snapshot {
         title: 'Banner de la app nativa',
         lastMessage: null,
         activity: 'Bash · pnpm test --filter web',
-        terminalId: 'term_a3'
+        terminalId: 'term_a3',
+        sessionId: 'term_a3',
+        headless: false
       }
     ],
     worktrees: [

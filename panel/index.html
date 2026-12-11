@@ -170,6 +170,9 @@
       @keyframes hop { 0%, 60%, 100% { transform: translateY(0); opacity: .55; } 30% { transform: translateY(-3px); opacity: 1; } }
       .new { font: 700 8px var(--mono); letter-spacing: .06em; padding: 1px 4px; border-radius: 3px; flex: none;
         color: var(--bg); background: var(--c-done); }
+      /* A headless worker: an outlined badge, quieter than NEW. */
+      .worker { font: 600 8px var(--mono); letter-spacing: .06em; padding: 0 4px; border-radius: 3px; flex: none;
+        color: var(--muted); border: 1px solid var(--line); }
       .legend .ic { margin-right: 1px; }
 
       /* Working card: a bar sweeps along the bottom. */
