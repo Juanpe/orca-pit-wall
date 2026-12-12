@@ -7,3 +7,8 @@ declare module 'node:child_process' {
     callback: (error: Error | null, stdout: string, stderr: string) => void
   ): unknown
 }
+
+declare module 'node:path' {
+  export function dirname(p: string): string
+  export function join(...parts: string[]): string
+}

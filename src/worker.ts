@@ -6,6 +6,7 @@
 // terminal or bot chat when the person clicks a row.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { execFile } from 'node:child_process'
+import path from 'node:path'
 import {
   buildSnapshot,
   isRemoteWorkspace,
@@ -18,12 +19,23 @@ import {
 import { buildBots, type BotData, type CliBot, type CliBotItem } from './bots'
 import type { Snapshot } from './protocol'
 
-declare const process: { env: Record<string, string | undefined> }
+declare const process: { env: Record<string, string | undefined>; execPath: string; platform: string }
 
 /** `PIT_WALL_ORCA_BIN` overrides where `orca` is looked up (the tests point it nowhere). */
 function cliCandidates(): string[] {
   const override = process.env.PIT_WALL_ORCA_BIN
-  return override ? [override] : ['orca', '/Applications/Orca.app/Contents/Resources/bin/orca']
+  if (override) return [override]
+  const candidates: string[] = []
+  if (process.platform === 'win32') {
+    // On Windows `orca` resolves to the Electron app (Orca.exe), not to the CLI: a plugin worker
+    // runs with ELECTRON_RUN_AS_NODE=1, so that binary answers with a node version instead of CLI
+    // output. The CLI launcher under resources/bin is the real thing, and it sits next to the
+    // running app.
+    candidates.push(path.join(path.dirname(process.execPath), 'resources', 'bin', 'orca.exe'))
+  }
+  candidates.push('orca')
+  candidates.push('/Applications/Orca.app/Contents/Resources/bin/orca')
+  return candidates
 }
 const CLI_TIMEOUT_MS = 8000
 /** A paired server answers in about half a second; one that takes longer is skipped this round. */
