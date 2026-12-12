@@ -5,6 +5,13 @@ import * as main from './worker'
 ;(globalThis as unknown as { process: { env: Record<string, string> } }).process.env.PIT_WALL_ORCA_BIN =
   '/nonexistent/orca'
 
+/**
+ * The fake CLI is a Node script. Windows cannot exec a `.mjs` file directly, and Node refuses to
+ * spawn a `.cmd` without a shell, so the tests that need a child CLI only run on macOS and Linux.
+ */
+const canRunFakeCli =
+  (globalThis as unknown as { process: { platform: string } }).process.platform !== 'win32'
+
 const workspaces = {
   workspaces: [
     {
@@ -73,6 +80,7 @@ test('open shows the workspace of a headless worker, which has no terminal', asy
 })
 
 test('snapshot adds the paired servers that answer and skips the ones that fail or are slow', async () => {
+  if (!canRunFakeCli) return
   const env = (globalThis as unknown as { process: { env: Record<string, string> } }).process.env
   const before = env.PIT_WALL_ORCA_BIN
   env.PIT_WALL_ORCA_BIN = new URL('./testdata/fake-orca.mjs', import.meta.url).pathname
@@ -105,6 +113,7 @@ test('snapshot adds the paired servers that answer and skips the ones that fail 
 })
 
 test('snapshot lists the bots that need you, and openBot opens the bot\'s chat', async () => {
+  if (!canRunFakeCli) return
   const env = (globalThis as unknown as { process: { env: Record<string, string> } }).process.env
   const before = env.PIT_WALL_ORCA_BIN
   env.PIT_WALL_ORCA_BIN = new URL('./testdata/fake-orca.mjs', import.meta.url).pathname
