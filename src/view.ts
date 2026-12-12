@@ -1,6 +1,6 @@
 // What the visual panel draws, worked out from a snapshot and the sessions already seen.
 // Pure, so src/view.test.ts can check it without a browser.
-import type { AgentRow, RowState, Snapshot, WorktreeRow } from './protocol'
+import type { AgentRow, BotRow, RowState, Snapshot, WorktreeRow } from './protocol'
 
 export type Seen = Record<string, true>
 
@@ -26,6 +26,10 @@ export type View = {
   looked: AgentRow[]
   working: AgentRow[]
   offices: Office[]
+  /** Bots with an item or chat waiting on you; they go first under "What to do now". */
+  botsNeedYou: BotRow[]
+  /** Bots with a turn or a worker running. */
+  botsWorking: BotRow[]
   prs: PrSections
   kpis: { fresh: number; working: number; idle: number; sessions: number; projects: number; worktrees: number }
 }
@@ -64,14 +68,19 @@ export function buildView(snap: Snapshot, seen: Seen): View {
       a.project.localeCompare(b.project)
   )
 
+  const bots = snap.bots ?? []
+  const botsNeedYou = bots.filter((b) => b.state !== 'working')
   return {
     fresh,
     looked,
     working: snap.working,
     offices,
+    botsNeedYou,
+    botsWorking: bots.filter((b) => b.state === 'working'),
     prs: groupPrs(snap.worktrees),
     kpis: {
-      fresh: fresh.length,
+      // A bot that needs you is one more thing to do; its sessions are counted on their own.
+      fresh: fresh.length + botsNeedYou.length,
       working: snap.working.length,
       idle: snap.waiting.filter((a) => a.state === 'idle').length,
       sessions: snap.waiting.length + snap.working.length,

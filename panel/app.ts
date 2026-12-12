@@ -2,7 +2,7 @@
 // who is waiting on you, and every worktree. It reads everything from the plugin's worker.
 import '../src/protocol'
 import type { FrameEvents } from 'orca/frame'
-import { isRemoteWorkspace, type AgentRow, type PrInfo, type RowState, type Snapshot, type WorktreeRow } from '../src/protocol'
+import { isRemoteWorkspace, type AgentRow, type BotRow, type PrInfo, type RowState, type Snapshot, type WorktreeRow } from '../src/protocol'
 import { short } from '../src/time'
 import {
   buildView,
@@ -53,6 +53,8 @@ let lastOpened: string | null = null
 let hereSessions = 0
 /** Rows by id, for clicks: the DOM only carries the id. */
 let rows = new Map<string, AgentRow>()
+/** Bot rows by key, for clicks. Rebuilt on every draw. */
+let bots = new Map<string, BotRow>()
 /** Each worktree's PR, so a session can show the one where it works. Rebuilt on every draw. */
 let prByWorkspace = new Map<string, PrInfo>()
 
@@ -112,6 +114,21 @@ function open(workspaceId: string, terminalId?: string | null): void {
     error = `Could not open: ${e instanceof Error ? e.message : String(e)}`
     render()
   })
+}
+
+function openBot(b: BotRow): void {
+  if (!b.chatId && !b.workspaceId) return
+  orca.plugin.request('openBot', { bot: b.name, chatId: b.chatId, workspaceId: b.workspaceId }).then(
+    ({ ok }) => {
+      if (ok) return
+      error = `Could not open ${b.name}: open it from Orca's Bots.`
+      render()
+    },
+    (e: unknown) => {
+      error = `Could not open ${b.name}: ${e instanceof Error ? e.message : String(e)}`
+      render()
+    }
+  )
 }
 
 /**
@@ -269,9 +286,32 @@ function item(a: AgentRow, isSeen = false): string {
   </button>`
 }
 
-function list(title: string, items: AgentRow[], empty: string, isSeen = false): string {
-  return `<h2><span>${title}</span><span>${items.length}</span></h2>
-    ${items.length ? items.map((a) => item(a, isSeen)).join('') : `<div class="empty">${empty}</div>`}`
+/** A bot that needs you or is busy: one row per bot, a click opens its chat. */
+function botItem(b: BotRow): string {
+  bots.set(b.key, b)
+  const s = STATE[b.state]
+  const counts = [b.needsYou ? `${b.needsYou} need${b.needsYou === 1 ? 's' : ''} you` : '', b.running ? `${b.running} running` : '']
+    .filter(Boolean)
+    .join(' · ')
+  const canOpen = !!(b.chatId || b.workspaceId)
+  const tip = !canOpen
+    ? `${b.name}: no chat to open from here, open it from Orca's Bots`
+    : b.chatId
+      ? `Open ${b.name}'s chat`
+      : `Open ${b.name}'s home`
+  return `<button class="item${live(b.state, false)}" style="--c:${s.color}"${
+    canOpen ? ` data-bot="${esc(b.key)}"` : ' aria-disabled="true"'
+  } title="${esc(tip)}">
+    <div class="top">${icon(b.state)}<span class="tag">${s.tag}</span><span class="title trunc">${esc(b.title)}</span><span class="worker">BOT</span><span class="ago">${ago(b.since)}</span></div>
+    <div class="sub trunc">${esc(b.name)}${counts ? ` · ${counts}` : ''}</div>
+    ${b.detail ? `<div class="msg trunc">${esc(b.detail)}</div>` : ''}
+  </button>`
+}
+
+function list(title: string, items: AgentRow[], empty: string, isSeen = false, botRows: BotRow[] = []): string {
+  const n = items.length + botRows.length
+  return `<h2><span>${title}</span><span>${n}</span></h2>
+    ${n ? botRows.map(botItem).join('') + items.map((a) => item(a, isSeen)).join('') : `<div class="empty">${empty}</div>`}`
 }
 
 function seenList(view: View): string {
@@ -350,15 +390,27 @@ function overview(view: View): string {
       }
       <div class="legend">${legend}</div>
     </div>
-    ${list('What to do now', view.fresh.slice(0, 6), 'Nothing new. All seen or working.')}
-    ${view.fresh.length > 6 ? `<button class="hint" data-tab="sessions">See all ${view.fresh.length} →</button>` : ''}
-    <p class="hint">Click a session → jump to its terminal. Finished ones you open move to “already seen”.</p>`
+    ${todo(view)}
+    <p class="hint">Click a session → jump to its terminal; a bot → its chat. Finished sessions you open move to “already seen”.</p>`
+}
+
+const TODO_ROWS = 6
+
+/** Bots that need you, then the newest sessions, at most six rows; the Sessions tab has the rest. */
+function todo(view: View): string {
+  const sessionRows = view.fresh.slice(0, Math.max(0, TODO_ROWS - view.botsNeedYou.length))
+  const botRows = view.botsNeedYou.slice(0, TODO_ROWS)
+  const shown = sessionRows.length + botRows.length
+  const all = view.kpis.fresh
+  return `<h2><span>What to do now</span><span>${all}</span></h2>
+    ${shown ? botRows.map(botItem).join('') + sessionRows.map((a) => item(a)).join('') : '<div class="empty">Nothing new. All seen or working.</div>'}
+    ${all > shown ? `<button class="hint" data-tab="sessions">See all ${all} →</button>` : ''}`
 }
 
 function sessions(view: View): string {
   return `
-    ${list('Waiting on you', view.fresh, 'Nothing new. All seen or working.')}
-    ${list('Working now', view.working, 'No active agents.')}
+    ${list('Waiting on you', view.fresh, 'Nothing new. All seen or working.', false, view.botsNeedYou)}
+    ${list('Working now', view.working, 'No active agents.', false, view.botsWorking)}
     ${seenList(view)}`
 }
 
@@ -459,6 +511,7 @@ function render(): void {
 
 function draw(): void {
   rows = new Map()
+  bots = new Map()
   prByWorkspace = new Map(snap ? snap.worktrees.flatMap((w) => (w.pr ? [[w.workspaceId, w.pr] as const] : [])) : [])
   if (!snap) {
     app.innerHTML = error
@@ -541,7 +594,7 @@ app.addEventListener('click', (event) => {
     openPr(pr.dataset.pr)
     return
   }
-  const target = (event.target as HTMLElement).closest<HTMLElement>('[data-row],[data-ws],[data-tab]')
+  const target = (event.target as HTMLElement).closest<HTMLElement>('[data-row],[data-bot],[data-ws],[data-tab]')
   if (!target) return
   if (target.dataset.tab) {
     tab = target.dataset.tab as Tab
@@ -550,6 +603,9 @@ app.addEventListener('click', (event) => {
   } else if (target.dataset.row) {
     const row = rows.get(target.dataset.row)
     if (row) openRow(row)
+  } else if (target.dataset.bot) {
+    const b = bots.get(target.dataset.bot)
+    if (b) openBot(b)
   } else if (target.dataset.ws) {
     open(target.dataset.ws)
   }

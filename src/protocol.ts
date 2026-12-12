@@ -61,11 +61,38 @@ export type WorktreeRow = {
   host?: string
 }
 
+/**
+ * One Orca Bot that needs you or is busy. A bot that needs you has an open item in "Needs you"
+ * or a chat asking you something; a busy one has a turn running or a worker it dispatched.
+ */
+export type BotRow = {
+  key: string
+  name: string
+  /** `blocked`: a chat waits for a permission; `waiting`: an item or chat waits on you; `working`: busy. */
+  state: 'blocked' | 'waiting' | 'working'
+  /** Since when it has been in `state` (ms epoch). */
+  since: number
+  /** What it is about: the item (`#33 Fix the button`) or the chat. */
+  title: string
+  /** One line under the title: the item's question, or what is running. */
+  detail: string | null
+  /** The chat a click opens; null when there is none to open. */
+  chatId: string | null
+  /** The bot's home workspace, opened when there is no chat (or the chat can't be opened). */
+  workspaceId: string | null
+  /** Open items in "Needs you" plus chats asking you something. */
+  needsYou: number
+  /** Turns and workers running. */
+  running: number
+}
+
 export type Snapshot = {
   generatedAt: number
   waiting: AgentRow[]
   working: AgentRow[]
   worktrees: WorktreeRow[]
+  /** Bots that need you first, then busy ones. Read with `orca bot list` and `orca bot item list`. */
+  bots: BotRow[]
   /** Set when `orca worktree ps` could not run: PRs and last messages are missing. */
   enrichmentError: string | null
 }
@@ -77,6 +104,11 @@ declare module 'orca' {
     /** Shows a terminal (when given and still open) or else the workspace. */
     open: {
       input: { workspaceId: string; terminalId?: string | null }
+      output: { ok: boolean }
+    }
+    /** Shows a bot's chat (when given) in its home, or else the bot's home workspace. */
+    openBot: {
+      input: { bot: string; chatId?: string | null; workspaceId?: string | null }
       output: { ok: boolean }
     }
   }

@@ -1,8 +1,9 @@
 // Pit Wall's worker. Read-only: it reads workspaces and agents through the plugin API and,
 // for what the API does not expose (PRs, checks, session titles, last messages), runs
 // `orca worktree ps --json`. The API only knows this machine, so paired Orca servers are read
-// with `orca environment list` and `orca worktree ps --environment <id>`. The only action it
-// takes is showing a workspace or terminal when the person clicks a row.
+// with `orca environment list` and `orca worktree ps --environment <id>`. Orca Bots come from
+// `orca bot list` and `orca bot item list`. The only action it takes is showing a workspace,
+// terminal or bot chat when the person clicks a row.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { execFile } from 'node:child_process'
 import {
@@ -14,6 +15,7 @@ import {
   type CliEnvironment,
   type CliWorktree
 } from './model'
+import { buildBots, type BotData, type CliBot, type CliBotItem } from './bots'
 import type { Snapshot } from './protocol'
 
 declare const process: { env: Record<string, string | undefined> }
@@ -31,6 +33,10 @@ function remoteTimeoutMs(): number {
 /** The panel refreshes every few seconds; the CLI answer is reused within this window. */
 const CLI_CACHE_MS = 4000
 const AGENT_CALLS_IN_PARALLEL = 6
+/** Bots and their items change slowly next to sessions: one CLI call per bot every this long. */
+const BOT_CACHE_MS = 10_000
+/** Open items that matter here: the ones waiting on you and the ones with a worker running. */
+const BOT_ITEM_STATUSES = 'needs_you,in_progress'
 
 type CliResult = { worktrees: CliWorktree[] | null; error: string | null }
 
@@ -139,6 +145,49 @@ export default function activate(orca: OrcaWorkerApi): void {
     return remoteCache ? remoteCache.result : remoteInFlight
   }
 
+  /** Every bot on this machine with its open items; a bot whose items can't be read is left out. */
+  async function readBots(): Promise<BotData[]> {
+    const bin = workingBin ?? cliCandidates()[0]
+    let bots: CliBot[]
+    try {
+      const result = await runOrca<{ bots?: CliBot[] }>(bin, ['bot', 'list'], CLI_TIMEOUT_MS)
+      bots = (result.bots ?? []).filter((b) => b?.id && b.name)
+    } catch (e) {
+      orca.log(`orca bot list failed: ${e instanceof Error ? e.message : String(e)}`)
+      return []
+    }
+    const answers = await Promise.all(
+      bots.map((bot) =>
+        runOrca<{ items?: CliBotItem[] }>(
+          bin,
+          ['bot', 'item', 'list', '--bot', bot.name, '--status', BOT_ITEM_STATUSES, '--limit', '100'],
+          CLI_TIMEOUT_MS
+        )
+          .then((r): BotData => ({ bot, items: r.items ?? [] }))
+          .catch((e) => {
+            orca.log(`items of bot ${bot.name} skipped: ${e instanceof Error ? e.message : String(e)}`)
+            return { bot, items: [] }
+          })
+      )
+    )
+    return answers
+  }
+
+  let botCache: { at: number; result: BotData[] } | null = null
+  let botInFlight: Promise<BotData[]> | null = null
+
+  /** Like paired servers: after the first answer, bots refresh in the background and never hold up the snapshot. */
+  async function bots(): Promise<BotData[]> {
+    if (botCache && Date.now() - botCache.at < BOT_CACHE_MS) return botCache.result
+    botInFlight ??= readBots()
+      .then((result) => {
+        botCache = { at: Date.now(), result }
+        return result
+      })
+      .finally(() => (botInFlight = null))
+    return botCache ? botCache.result : botInFlight
+  }
+
   async function workspaces(): Promise<ApiWorkspace[]> {
     const { workspaces } = await orca.host.call('workspace.list', { includeStatus: true })
     return mapLimit(workspaces, AGENT_CALLS_IN_PARALLEL, async (w) => {
@@ -158,9 +207,12 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   orca.panels.handle('snapshot', async (): Promise<Snapshot> => {
-    const [ws, enrichment, paired] = await Promise.all([workspaces(), cli(), remotes()])
+    const [ws, enrichment, paired, botData] = await Promise.all([workspaces(), cli(), remotes(), bots()])
     const now = Date.now()
-    const local = buildSnapshot(ws, enrichment.worktrees, now, enrichment.error)
+    const local = {
+      ...buildSnapshot(ws, enrichment.worktrees, now, enrichment.error),
+      bots: buildBots(botData, enrichment.worktrees, now)
+    }
     return mergeSnapshots(
       local,
       paired.map((r) => remoteSnapshot(r.env, r.worktrees, now))
@@ -180,5 +232,24 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     await orca.host.call('workspace.open', { workspaceId })
     return { ok: true }
+  })
+
+  orca.panels.handle('openBot', async ({ bot, chatId, workspaceId }) => {
+    // The bot's home first, so the window shows it; then its chat, made the active tab there.
+    if (workspaceId) {
+      try {
+        await orca.host.call('workspace.open', { workspaceId })
+      } catch (e) {
+        orca.log(`workspace.open of bot ${bot} failed: ${String(e)}`)
+      }
+    }
+    if (!chatId) return { ok: !!workspaceId }
+    try {
+      await runOrca(workingBin ?? cliCandidates()[0], ['bot', 'chats', 'open', chatId, '--bot', bot, '--focus'], CLI_TIMEOUT_MS)
+      return { ok: true }
+    } catch (e) {
+      orca.log(`orca bot chats open ${chatId} failed: ${e instanceof Error ? e.message : String(e)}`)
+      return { ok: !!workspaceId }
+    }
   })
 }

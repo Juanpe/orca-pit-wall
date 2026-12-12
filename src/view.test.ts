@@ -77,3 +77,24 @@ test('sorts PRs by what they need: failing checks, running, ready, drafts; merge
   assert.deepEqual(keys(sections.finished), ['merged'])
   assert.equal(sections.active, 5)
 })
+
+test('bots that need you count as things to do; busy ones do not', () => {
+  const snap = sampleSnapshot(NOW)
+  const bot = (name: string, state: 'waiting' | 'working') => ({
+    key: `bot:${name}`,
+    name,
+    state,
+    since: NOW,
+    title: name,
+    detail: null,
+    chatId: null,
+    workspaceId: null,
+    needsYou: state === 'waiting' ? 1 : 0,
+    running: state === 'working' ? 1 : 0
+  })
+  const view = buildView({ ...snap, bots: [bot('Otto', 'waiting'), bot('Radar', 'working')] }, {})
+  assert.deepEqual(view.botsNeedYou.map((b) => b.name), ['Otto'])
+  assert.deepEqual(view.botsWorking.map((b) => b.name), ['Radar'])
+  assert.equal(view.kpis.fresh, 3)
+  assert.equal(view.kpis.working, 1)
+})

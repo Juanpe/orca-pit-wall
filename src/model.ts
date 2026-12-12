@@ -35,6 +35,9 @@ export type CliWorktree = {
   branch?: string | null
   workspaceKind?: string | null
   isArchived?: boolean
+  /** Set on an Orca Bot's home folder: the bot's name. */
+  bot?: string | null
+  botHome?: boolean
   status?: string | null
   identity?: { key?: string } | null
   linkedPR?: {
@@ -68,7 +71,9 @@ export type CliAgent = {
   /** True while Orca itself runs a headless session (a dispatched worker): it is alive with no terminal. */
   structuredHostOwned?: boolean
   /** How Orca's own activity list shows the session; `listed: false` keeps it out of that list. */
-  activity?: { listed?: boolean } | null
+  activity?: { listed?: boolean; title?: string | null } | null
+  /** The session's own id; a bot chat's id is its session's. */
+  orcaSessionId?: string | null
 }
 
 const MESSAGE_MAX = 140
@@ -275,7 +280,7 @@ export function buildSnapshot(
   working.sort((a, b) => b.since - a.since)
   worktrees.sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0))
 
-  return { generatedAt: now, waiting, working, worktrees, enrichmentError }
+  return { generatedAt: now, waiting, working, worktrees, bots: [], enrichmentError }
 }
 
 /** A paired Orca server, from `orca environment list --json`. */
