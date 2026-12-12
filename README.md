@@ -46,6 +46,7 @@ Let's get back to work 🙂
 - 😴 **Catch stuck agents:** sessions Orca still calls "working" but that were cut off show up as idle, waiting on you.
 - 🌳 **Every worktree, by project:** branch, PR state, checks and how many agents wait or work there.
 - 🔀 **PRs that need you:** failing checks first, then running, ready for review and drafts.
+- 🖥 **Paired servers too:** sessions and worktrees on the Orca servers you paired (`orca environment add`) show up next to this Mac's, as `repo @ server`.
 - ⚡️ **Live:** refreshes every 5 s and instantly when an agent changes state.
 - 🎨 **Native look:** uses Orca's theme, light and dark.
 
@@ -97,7 +98,10 @@ Each session's state reads from its icon:
 With *Reduce motion* turned on in macOS, nothing moves.
 
 - **Click a session** → focuses its terminal. Headless workers (marked
-  `WORKER`) have none, so it opens their worktree.
+  `WORKER`) have none, so it opens their worktree. Sessions and worktrees
+  on a paired server are marked with its name and can't be opened from
+  here yet (Orca has no call to show a paired server's worktree in this
+  window): open them from Orca's sidebar.
 - **Click a session's `#123`** → opens its PR on GitHub. Only sessions whose
   worktree has a PR show it.
 - **Click a worktree or a PR** → opens the worktree.
@@ -119,6 +123,13 @@ With *Reduce motion* turned on in macOS, nothing moves.
   tool in progress) the worker adds by running `orca worktree ps --json`
   (read-only, cached for 4 s). If that fails, the panel keeps working and
   warns that those details are missing.
+- **Paired servers:** the API only lists this machine, so the worker also
+  runs `orca environment list --json` and, for each paired server,
+  `orca worktree ps --environment <id> --json`, and builds those
+  worktrees from its answer, in projects named `repo @ server`. A server
+  that fails or takes more than 3 s is left out of that round, and after
+  the first read the snapshot never waits for them: it uses the last
+  answer while a new one is read.
 - Agents without an open terminal (closed sessions) are left out, except
   headless workers Orca still runs (such as the ones a bot dispatches): their
   address is `orca_session_id:…` instead of a terminal, and they count like
@@ -140,7 +151,7 @@ With *Reduce motion* turned on in macOS, nothing moves.
 
 | Access | Why |
 | --- | --- |
-| `trusted-worker` | Its own Node process, to read Orca and run `orca worktree ps` |
+| `trusted-worker` | Its own Node process, to read Orca and run `orca worktree ps` and `orca environment list` |
 | `workspace:read` | List your worktrees and the agents in them |
 | `agent:read` | Refresh the moment an agent changes state |
 | `workspace:write` | Only `terminal.focus` and `workspace.open`, when you click |

@@ -1,10 +1,19 @@
 // Pit Wall's worker. Read-only: it reads workspaces and agents through the plugin API and,
 // for what the API does not expose (PRs, checks, session titles, last messages), runs
-// `orca worktree ps --json`. The only action it takes is showing a workspace or terminal
-// when the person clicks a row.
+// `orca worktree ps --json`. The API only knows this machine, so paired Orca servers are read
+// with `orca environment list` and `orca worktree ps --environment <id>`. The only action it
+// takes is showing a workspace or terminal when the person clicks a row.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { execFile } from 'node:child_process'
-import { buildSnapshot, type ApiWorkspace, type CliWorktree } from './model'
+import {
+  buildSnapshot,
+  isRemoteWorkspace,
+  mergeSnapshots,
+  remoteSnapshot,
+  type ApiWorkspace,
+  type CliEnvironment,
+  type CliWorktree
+} from './model'
 import type { Snapshot } from './protocol'
 
 declare const process: { env: Record<string, string | undefined> }
@@ -15,31 +24,36 @@ function cliCandidates(): string[] {
   return override ? [override] : ['orca', '/Applications/Orca.app/Contents/Resources/bin/orca']
 }
 const CLI_TIMEOUT_MS = 8000
+/** A paired server answers in about half a second; one that takes longer is skipped this round. */
+function remoteTimeoutMs(): number {
+  return Number(process.env.PIT_WALL_REMOTE_TIMEOUT_MS) || 3000
+}
 /** The panel refreshes every few seconds; the CLI answer is reused within this window. */
 const CLI_CACHE_MS = 4000
 const AGENT_CALLS_IN_PARALLEL = 6
 
 type CliResult = { worktrees: CliWorktree[] | null; error: string | null }
 
-function runCli(bin: string): Promise<CliWorktree[]> {
+/** Runs `orca <args> --json` and answers its `result`. */
+function runOrca<T>(bin: string, args: string[], timeout: number): Promise<T> {
   return new Promise((resolve, reject) => {
-    execFile(
-      bin,
-      ['worktree', 'ps', '--json'],
-      { timeout: CLI_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024 },
-      (error, stdout) => {
-        if (error) return reject(error)
-        try {
-          const parsed = JSON.parse(stdout)
-          if (!parsed?.ok) return reject(new Error(parsed?.error?.message ?? 'orca worktree ps failed'))
-          resolve(parsed.result?.worktrees ?? [])
-        } catch (e) {
-          reject(e)
-        }
+    execFile(bin, [...args, '--json'], { timeout, maxBuffer: 32 * 1024 * 1024 }, (error, stdout) => {
+      if (error) return reject(error)
+      try {
+        const parsed = JSON.parse(stdout)
+        if (!parsed?.ok) return reject(new Error(parsed?.error?.message ?? `orca ${args.join(' ')} failed`))
+        resolve(parsed.result ?? {})
+      } catch (e) {
+        reject(e)
       }
-    )
+    })
   })
 }
+
+const runCli = (bin: string): Promise<CliWorktree[]> =>
+  runOrca<{ worktrees?: CliWorktree[] }>(bin, ['worktree', 'ps'], CLI_TIMEOUT_MS).then((r) => r.worktrees ?? [])
+
+type Remote = { env: CliEnvironment; worktrees: CliWorktree[] }
 
 async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length)
@@ -83,6 +97,48 @@ export default function activate(orca: OrcaWorkerApi): void {
     return result
   }
 
+  /** Every paired server that answered in time; one that fails or is slow is left out this round. */
+  async function readRemotes(): Promise<Remote[]> {
+    const bin = workingBin ?? cliCandidates()[0]
+    let envs: CliEnvironment[]
+    try {
+      const result = await runOrca<{ environments?: CliEnvironment[] }>(bin, ['environment', 'list'], remoteTimeoutMs())
+      envs = (result.environments ?? []).filter((e) => e?.id && e.id !== 'local')
+    } catch (e) {
+      orca.log(`orca environment list failed: ${e instanceof Error ? e.message : String(e)}`)
+      return []
+    }
+    const answers = await Promise.all(
+      envs.map((env) =>
+        runOrca<{ worktrees?: CliWorktree[] }>(bin, ['worktree', 'ps', '--environment', env.id], remoteTimeoutMs())
+          .then((r): Remote => ({ env: { id: env.id, name: env.name || env.id }, worktrees: r.worktrees ?? [] }))
+          .catch((e) => {
+            orca.log(`paired server ${env.name || env.id} skipped: ${e instanceof Error ? e.message : String(e)}`)
+            return null
+          })
+      )
+    )
+    return answers.filter((a): a is Remote => a !== null)
+  }
+
+  let remoteCache: { at: number; result: Remote[] } | null = null
+  let remoteInFlight: Promise<Remote[]> | null = null
+
+  /**
+   * Paired servers never hold up the snapshot: once there is an answer, a refresh runs in the
+   * background and the last answer is used meanwhile. Only the very first read waits (bounded by the timeout).
+   */
+  async function remotes(): Promise<Remote[]> {
+    if (remoteCache && Date.now() - remoteCache.at < CLI_CACHE_MS) return remoteCache.result
+    remoteInFlight ??= readRemotes()
+      .then((result) => {
+        remoteCache = { at: Date.now(), result }
+        return result
+      })
+      .finally(() => (remoteInFlight = null))
+    return remoteCache ? remoteCache.result : remoteInFlight
+  }
+
   async function workspaces(): Promise<ApiWorkspace[]> {
     const { workspaces } = await orca.host.call('workspace.list', { includeStatus: true })
     return mapLimit(workspaces, AGENT_CALLS_IN_PARALLEL, async (w) => {
@@ -102,11 +158,18 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   orca.panels.handle('snapshot', async (): Promise<Snapshot> => {
-    const [ws, enrichment] = await Promise.all([workspaces(), cli()])
-    return buildSnapshot(ws, enrichment.worktrees, Date.now(), enrichment.error)
+    const [ws, enrichment, paired] = await Promise.all([workspaces(), cli(), remotes()])
+    const now = Date.now()
+    const local = buildSnapshot(ws, enrichment.worktrees, now, enrichment.error)
+    return mergeSnapshots(
+      local,
+      paired.map((r) => remoteSnapshot(r.env, r.worktrees, now))
+    )
   })
 
   orca.panels.handle('open', async ({ workspaceId, terminalId }) => {
+    // Orca has no call yet that shows a paired server's workspace in this window.
+    if (isRemoteWorkspace(workspaceId)) return { ok: false }
     if (terminalId) {
       try {
         const { focused } = await orca.host.call('terminal.focus', { terminalId })

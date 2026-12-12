@@ -27,7 +27,13 @@ export type AgentRow = {
   sessionId: string
   /** Runs without a terminal (a worker Orca dispatched): a click opens its workspace. */
   headless: boolean
+  /** The paired Orca server it runs on; absent on this machine. Remote rows can't be opened from here. */
+  host?: string
 }
+
+/** Workspace ids of a paired server: never the same as a local one, and never opened from this window. */
+export const REMOTE_PREFIX = 'remote:'
+export const isRemoteWorkspace = (workspaceId: string): boolean => workspaceId.startsWith(REMOTE_PREFIX)
 
 export type PrInfo = {
   number: number
@@ -51,6 +57,8 @@ export type WorktreeRow = {
   lastActivityAt: number | null
   agentsWaiting: number
   agentsWorking: number
+  /** The paired Orca server it lives on; absent on this machine. */
+  host?: string
 }
 
 export type Snapshot = {
