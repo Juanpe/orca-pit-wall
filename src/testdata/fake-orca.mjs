@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // A stand-in for the `orca` CLI in src/worker.test.ts: one paired server that answers,
-// one that fails and one too slow to wait for.
+// one that fails and one too slow to wait for, and one bot with an item that needs you.
 const args = process.argv.slice(2).join(' ')
 const ok = (result) => console.log(JSON.stringify({ ok: true, result }))
 
@@ -31,6 +31,16 @@ if (args === 'worktree ps --json') {
       }
     ]
   })
+} else if (args === 'bot list --json') {
+  ok({ bots: [{ id: 'b1', name: 'Otto' }], unreachable: [] })
+} else if (args === 'bot item list --bot Otto --status needs_you,in_progress --limit 100 --json') {
+  ok({
+    items: [
+      { uid: 'u1', number: 33, title: 'Fix the button', status: 'needs_you', chat: { id: 'chat-33' }, question: { text: 'Open a PR?' }, updatedAt: 7 }
+    ]
+  })
+} else if (args === 'bot chats open chat-33 --bot Otto --focus --json') {
+  ok({ bot: 'Otto', chatId: 'chat-33', focused: true })
 } else if (args === 'worktree ps --environment env-slow --json') {
   setTimeout(() => ok({ worktrees: [] }), 5000)
 } else {

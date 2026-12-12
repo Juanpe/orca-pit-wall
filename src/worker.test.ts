@@ -103,3 +103,33 @@ test('snapshot adds the paired servers that answer and skips the ones that fail 
     delete env.PIT_WALL_REMOTE_TIMEOUT_MS
   }
 })
+
+test('snapshot lists the bots that need you, and openBot opens the bot\'s chat', async () => {
+  const env = (globalThis as unknown as { process: { env: Record<string, string> } }).process.env
+  const before = env.PIT_WALL_ORCA_BIN
+  env.PIT_WALL_ORCA_BIN = new URL('./testdata/fake-orca.mjs', import.meta.url).pathname
+  try {
+    const host = mockHost({ results: { 'workspace.list': workspaces, 'agents.list': agents, 'workspace.open': { opened: true } } })
+    const worker = await mountWorker(main, { host })
+    const snap = await worker.request('snapshot')
+    assert.deepEqual(
+      snap.bots.map((b) => [b.name, b.state, b.title, b.detail, b.chatId]),
+      [['Otto', 'waiting', '#33 Fix the button', 'Open a PR?', 'chat-33']]
+    )
+    assert.deepEqual(await worker.request('openBot', { bot: 'Otto', chatId: 'chat-33', workspaceId: 'folder:otto' }), { ok: true })
+    assert.deepEqual(host.callsOf('workspace.open')[0], { workspaceId: 'folder:otto' })
+    // A chat Orca can't open, with no home to fall back on, says so.
+    assert.deepEqual(await worker.request('openBot', { bot: 'Otto', chatId: 'gone' }), { ok: false })
+    await worker.deactivate()
+  } finally {
+    env.PIT_WALL_ORCA_BIN = before
+  }
+})
+
+test('snapshot still answers when bots can\'t be read', async () => {
+  const host = mockHost({ results: { 'workspace.list': workspaces, 'agents.list': agents } })
+  const worker = await mountWorker(main, { host })
+  const snap = await worker.request('snapshot')
+  assert.deepEqual(snap.bots, [])
+  await worker.deactivate()
+})

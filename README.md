@@ -46,6 +46,7 @@ Let's get back to work 🙂
 - 😴 **Catch stuck agents:** sessions Orca still calls "working" but that were cut off show up as idle, waiting on you.
 - 🌳 **Every worktree, by project:** branch, PR state, checks and how many agents wait or work there.
 - 🔀 **PRs that need you:** failing checks first, then running, ready for review and drafts.
+- 🤖 **Orca Bots too:** a bot with an item in *Needs you* or a chat asking you something goes first under *What to do now*; one with a turn or a worker running shows as working. A click opens its chat.
 - 🖥 **Paired servers too:** sessions and worktrees on the Orca servers you paired (`orca environment add`) show up next to this Mac's, as `repo @ server`.
 - ⚡️ **Live:** refreshes every 5 s and instantly when an agent changes state.
 - 🎨 **Native look:** uses Orca's theme, light and dark.
@@ -102,6 +103,8 @@ With *Reduce motion* turned on in macOS, nothing moves.
   on a paired server are marked with its name and can't be opened from
   here yet (Orca has no call to show a paired server's worktree in this
   window): open them from Orca's sidebar.
+- **Click a bot** (marked `BOT`) → opens its home and the chat of the item
+  that needs you (or the chat that is asking, or running).
 - **Click a session's `#123`** → opens its PR on GitHub. Only sessions whose
   worktree has a PR show it.
 - **Click a worktree or a PR** → opens the worktree.
@@ -130,6 +133,17 @@ With *Reduce motion* turned on in macOS, nothing moves.
   that fails or takes more than 3 s is left out of that round, and after
   the first read the snapshot never waits for them: it uses the last
   answer while a new one is read.
+- **Orca Bots:** every 10 s, in the background, the worker runs
+  `orca bot list --json` and, per bot,
+  `orca bot item list --bot <name> --status needs_you,in_progress --json`.
+  A bot needs you when an item is in *Needs you* (and not snoozed) or one
+  of its chats waits on a question or a permission; it is working when a
+  chat is answering or a worker it dispatched runs. Its chats are the
+  `orca_session_id:…` sessions of its home folder in `orca worktree ps`
+  (a chat's id is its session's). One row per bot: a permission first,
+  then the oldest item that needs you. A click runs
+  `orca bot chats open <id> --bot <name> --focus` after opening the bot's
+  home. Headless workers a bot dispatched still show as their own sessions.
 - Agents without an open terminal (closed sessions) are left out, except
   headless workers Orca still runs (such as the ones a bot dispatches): their
   address is `orca_session_id:…` instead of a terminal, and they count like
@@ -151,10 +165,10 @@ With *Reduce motion* turned on in macOS, nothing moves.
 
 | Access | Why |
 | --- | --- |
-| `trusted-worker` | Its own Node process, to read Orca and run `orca worktree ps` and `orca environment list` |
+| `trusted-worker` | Its own Node process, to read Orca and run `orca worktree ps`, `orca environment list`, `orca bot list` and `orca bot item list` |
 | `workspace:read` | List your worktrees and the agents in them |
 | `agent:read` | Refresh the moment an agent changes state |
-| `workspace:write` | Only `terminal.focus` and `workspace.open`, when you click |
+| `workspace:write` | Only `terminal.focus` and `workspace.open` (and `orca bot chats open` for a bot), when you click |
 | `storage:own` | Only the list of sessions you already saw, in the plugin's own folder |
 
 Pit Wall changes nothing in Orca. Disable it with

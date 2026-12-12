@@ -5,6 +5,7 @@ export function sampleSnapshot(now: number): Snapshot {
   return {
     generatedAt: now,
     enrichmentError: null,
+    bots: [],
     waiting: [
       {
         key: 'a1',
