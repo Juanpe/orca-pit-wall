@@ -4,7 +4,7 @@ declare module 'node:child_process' {
     file: string,
     args: readonly string[],
     options: { timeout?: number; maxBuffer?: number },
-    callback: (error: Error | null, stdout: string, stderr: string) => void
+    callback: (error: (Error & { killed?: boolean }) | null, stdout: string, stderr: string) => void
   ): unknown
 }
 

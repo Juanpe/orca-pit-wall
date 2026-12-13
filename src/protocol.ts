@@ -27,6 +27,8 @@ export type AgentRow = {
   sessionId: string
   /** Runs without a terminal (a worker Orca dispatched): a click opens its workspace. */
   headless: boolean
+  /** Orca itself marks it read (opened in Orca's sidebar): a finished one counts as seen. */
+  read?: boolean
   /** The paired Orca server it runs on; absent on this machine. Remote rows can't be opened from here. */
   host?: string
 }
@@ -95,6 +97,8 @@ export type Snapshot = {
   bots: BotRow[]
   /** Set when `orca worktree ps` could not run: PRs and last messages are missing. */
   enrichmentError: string | null
+  /** One line per paired server that could not be read this round, e.g. "broken: timed out". */
+  remoteErrors: string[]
 }
 
 declare module 'orca' {

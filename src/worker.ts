@@ -56,6 +56,8 @@ type CliResult = { worktrees: CliWorktree[] | null; error: string | null }
 function runOrca<T>(bin: string, args: string[], timeout: number): Promise<T> {
   return new Promise((resolve, reject) => {
     execFile(bin, [...args, '--json'], { timeout, maxBuffer: 32 * 1024 * 1024 }, (error, stdout) => {
+      // A timeout kills the child: say so in words the panel can show, not as the whole command line.
+      if (error?.killed) return reject(new Error(`no answer in ${timeout / 1000} s`))
       if (error) return reject(error)
       try {
         const parsed = JSON.parse(stdout)
@@ -72,6 +74,10 @@ const runCli = (bin: string): Promise<CliWorktree[]> =>
   runOrca<{ worktrees?: CliWorktree[] }>(bin, ['worktree', 'ps'], CLI_TIMEOUT_MS).then((r) => r.worktrees ?? [])
 
 type Remote = { env: CliEnvironment; worktrees: CliWorktree[] }
+/** The paired servers that answered, and one line for each that could not be read. */
+type Remotes = { answered: Remote[]; errors: string[] }
+
+const message = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length)
@@ -115,38 +121,42 @@ export default function activate(orca: OrcaWorkerApi): void {
     return result
   }
 
-  /** Every paired server that answered in time; one that fails or is slow is left out this round. */
-  async function readRemotes(): Promise<Remote[]> {
+  /** Every paired server that answered in time; one that fails or is slow is left out this round, with its error. */
+  async function readRemotes(): Promise<Remotes> {
     const bin = workingBin ?? cliCandidates()[0]
     let envs: CliEnvironment[]
     try {
       const result = await runOrca<{ environments?: CliEnvironment[] }>(bin, ['environment', 'list'], remoteTimeoutMs())
       envs = (result.environments ?? []).filter((e) => e?.id && e.id !== 'local')
     } catch (e) {
-      orca.log(`orca environment list failed: ${e instanceof Error ? e.message : String(e)}`)
-      return []
+      // No paired servers at all is the usual case on older Orca: nothing to warn about.
+      orca.log(`orca environment list failed: ${message(e)}`)
+      return { answered: [], errors: [] }
     }
+    const errors: string[] = []
     const answers = await Promise.all(
       envs.map((env) =>
         runOrca<{ worktrees?: CliWorktree[] }>(bin, ['worktree', 'ps', '--environment', env.id], remoteTimeoutMs())
           .then((r): Remote => ({ env: { id: env.id, name: env.name || env.id }, worktrees: r.worktrees ?? [] }))
           .catch((e) => {
-            orca.log(`paired server ${env.name || env.id} skipped: ${e instanceof Error ? e.message : String(e)}`)
+            const line = `${env.name || env.id}: ${message(e)}`
+            orca.log(`paired server skipped: ${line}`)
+            errors.push(line)
             return null
           })
       )
     )
-    return answers.filter((a): a is Remote => a !== null)
+    return { answered: answers.filter((a): a is Remote => a !== null), errors: errors.sort() }
   }
 
-  let remoteCache: { at: number; result: Remote[] } | null = null
-  let remoteInFlight: Promise<Remote[]> | null = null
+  let remoteCache: { at: number; result: Remotes } | null = null
+  let remoteInFlight: Promise<Remotes> | null = null
 
   /**
    * Paired servers never hold up the snapshot: once there is an answer, a refresh runs in the
    * background and the last answer is used meanwhile. Only the very first read waits (bounded by the timeout).
    */
-  async function remotes(): Promise<Remote[]> {
+  async function remotes(): Promise<Remotes> {
     if (remoteCache && Date.now() - remoteCache.at < CLI_CACHE_MS) return remoteCache.result
     remoteInFlight ??= readRemotes()
       .then((result) => {
@@ -225,10 +235,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       ...buildSnapshot(ws, enrichment.worktrees, now, enrichment.error),
       bots: buildBots(botData, enrichment.worktrees, now)
     }
-    return mergeSnapshots(
-      local,
-      paired.map((r) => remoteSnapshot(r.env, r.worktrees, now))
-    )
+    return {
+      ...mergeSnapshots(
+        local,
+        paired.answered.map((r) => remoteSnapshot(r.env, r.worktrees, now))
+      ),
+      remoteErrors: paired.errors
+    }
   })
 
   orca.panels.handle('open', async ({ workspaceId, terminalId }) => {

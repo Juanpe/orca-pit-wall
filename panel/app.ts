@@ -8,6 +8,7 @@ import {
   buildView,
   canBeSeen,
   groupWorktrees,
+  isSeenRow,
   pruneSeen,
   seenKey,
   type ProjectWorktrees,
@@ -264,7 +265,7 @@ function office(o: View['offices'][number]): string {
       <span class="office-icon" style="--c:${color}">${initial(o.project)}</span>
       <div class="trunc"><b class="trunc">${esc(o.project)}</b><small>${parts.join(' · ')}</small></div>
     </div>
-    ${o.sessions.map((a) => node(a, canBeSeen(a) && !!seen[seenKey(a)])).join('')}
+    ${o.sessions.map((a) => node(a, isSeenRow(a, seen))).join('')}
   </div>`
 }
 
@@ -526,7 +527,10 @@ function draw(): void {
     error ? `<div class="alert" style="--c:var(--c-blocked)">${esc(error)}</div>` : '',
     snap.enrichmentError
       ? `<div class="alert" style="--c:var(--c-waiting)">No PRs or last messages: “orca worktree ps” failed.</div>`
-      : ''
+      : '',
+    ...(snap.remoteErrors ?? []).map(
+      (e) => `<div class="alert" style="--c:var(--c-waiting)">Paired server not shown: ${esc(e)}</div>`
+    )
   ].join('')
   const body =
     tab === 'overview'
