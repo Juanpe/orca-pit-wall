@@ -39,6 +39,14 @@ function cliCandidates(): string[] {
   return candidates
 }
 const CLI_TIMEOUT_MS = 8000
+/**
+ * Arguments placed before the command, e.g. `node script.mjs` to run a stand-in for the CLI.
+ * The tests set them; the plugin itself never does.
+ */
+function cliPrefix(): string[] {
+  const prefix = process.env.PIT_WALL_ORCA_ARGS
+  return prefix ? prefix.split(' ').filter(Boolean) : []
+}
 /** A paired server answers in about half a second; one that takes longer is skipped this round. */
 function remoteTimeoutMs(): number {
   return Number(process.env.PIT_WALL_REMOTE_TIMEOUT_MS) || 3000
@@ -56,7 +64,7 @@ type CliResult = { worktrees: CliWorktree[] | null; error: string | null }
 /** Runs `orca <args> --json` and answers its `result`. */
 function runOrca<T>(bin: string, args: string[], timeout: number): Promise<T> {
   return new Promise((resolve, reject) => {
-    execFile(bin, [...args, '--json'], { timeout, maxBuffer: 32 * 1024 * 1024 }, (error, stdout) => {
+    execFile(bin, [...cliPrefix(), ...args, '--json'], { timeout, maxBuffer: 32 * 1024 * 1024 }, (error, stdout) => {
       if (error) return reject(error)
       try {
         const parsed = JSON.parse(stdout)
