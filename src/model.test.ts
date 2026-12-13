@@ -341,3 +341,36 @@ test("a paired server's sessions and worktrees show with its name and ids of the
   assert.deepEqual(merged.working.map((a) => a.since), [...merged.working.map((a) => a.since)].sort((a, b) => b - a))
   assert.equal(new Set(merged.worktrees.map((w) => w.key)).size, merged.worktrees.length)
 })
+
+test("a session Orca marks read carries it; unread or unknown stays unread", () => {
+  const ws: ApiWorkspace[] = [
+    {
+      id: 'identity:wt2:local:rd',
+      kind: 'worktree',
+      name: 'reads',
+      project: 'shop',
+      branch: null,
+      status: null,
+      agents: [
+        { terminalId: 'term_r', title: 'Read', agent: 'claude', state: 'done', stateStartedAt: NOW - 3_000 },
+        { terminalId: 'term_u', title: 'Unread', agent: 'claude', state: 'done', stateStartedAt: NOW - 2_000 },
+        { terminalId: 'term_n', title: 'No mark', agent: 'claude', state: 'done', stateStartedAt: NOW - 1_000 }
+      ]
+    }
+  ]
+  const c: CliWorktree[] = [
+    {
+      worktreeId: 'x',
+      identity: { key: 'wt2:local:rd' },
+      agents: [
+        { address: 'term_r', state: 'done', activity: { listed: true, unread: false } },
+        { address: 'term_u', state: 'done', activity: { listed: true, unread: true } },
+        { address: 'term_n', state: 'done' }
+      ]
+    }
+  ]
+  assert.deepEqual(
+    buildSnapshot(ws, c, NOW).waiting.map((a) => [a.title, a.read]),
+    [['Read', true], ['Unread', false], ['No mark', false]]
+  )
+})

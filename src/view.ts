@@ -10,6 +10,10 @@ export const seenKey = (a: AgentRow): string => `${a.sessionId}|${a.state}|${a.s
 /** Only finished or idle sessions can be put aside; a question or a permission still waits. */
 export const canBeSeen = (a: AgentRow): boolean => a.state === 'done' || a.state === 'idle'
 
+/** Seen here (clicked in the panel) or marked read by Orca; a question or a permission never is. */
+export const isSeenRow = (a: AgentRow, seen: Seen): boolean =>
+  canBeSeen(a) && (a.read === true || seen[seenKey(a)] === true)
+
 /** Most urgent first within a project: permission, question, idle, done, working. */
 const URGENCY: Record<RowState, number> = { blocked: 0, waiting: 1, idle: 2, done: 3, working: 4 }
 
@@ -35,7 +39,7 @@ export type View = {
 }
 
 export function buildView(snap: Snapshot, seen: Seen): View {
-  const isSeen = (a: AgentRow) => canBeSeen(a) && seen[seenKey(a)] === true
+  const isSeen = (a: AgentRow) => isSeenRow(a, seen)
   const fresh = snap.waiting.filter((a) => !isSeen(a))
   const looked = snap.waiting.filter(isSeen)
 

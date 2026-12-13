@@ -101,6 +101,8 @@ test('snapshot adds the paired servers that answer and skips the ones that fail 
     assert.equal(remote?.pr?.title, '#4')
     assert.equal(snap.worktrees.length, 2)
     assert.equal(snap.enrichmentError, null)
+    // The servers left out say why, so the panel can show it instead of skipping them silently.
+    assert.deepEqual(snap.remoteErrors, ['broken: unreachable: worktree ps --environment env-down --json', 'slow: no answer in 1 s'])
     // Orca can't show a paired server's workspace here yet: open does nothing.
     const answer = await worker.request('open', { workspaceId: snap.working[0].workspaceId })
     assert.deepEqual(answer, { ok: false })

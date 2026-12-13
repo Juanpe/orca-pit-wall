@@ -71,7 +71,7 @@ export type CliAgent = {
   /** True while Orca itself runs a headless session (a dispatched worker): it is alive with no terminal. */
   structuredHostOwned?: boolean
   /** How Orca's own activity list shows the session; `listed: false` keeps it out of that list. */
-  activity?: { listed?: boolean; title?: string | null } | null
+  activity?: { listed?: boolean; unread?: boolean; title?: string | null } | null
   /** The session's own id; a bot chat's id is its session's. */
   orcaSessionId?: string | null
 }
@@ -249,7 +249,9 @@ export function buildSnapshot(
         activity: agent.state === 'working' && !stale && !settled ? activityOf(match) : null,
         terminalId,
         sessionId,
-        headless
+        headless,
+        // Orca's own unread mark: a session already opened in Orca counts as seen here too.
+        read: match?.activity?.unread === false
       }
       if (row.state === 'working') {
         agentsWorking++
@@ -280,7 +282,7 @@ export function buildSnapshot(
   working.sort((a, b) => b.since - a.since)
   worktrees.sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0))
 
-  return { generatedAt: now, waiting, working, worktrees, bots: [], enrichmentError }
+  return { generatedAt: now, waiting, working, worktrees, bots: [], enrichmentError, remoteErrors: [] }
 }
 
 /** A paired Orca server, from `orca environment list --json`. */

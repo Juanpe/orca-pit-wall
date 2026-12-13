@@ -98,3 +98,14 @@ test('bots that need you count as things to do; busy ones do not', () => {
   assert.equal(view.kpis.fresh, 3)
   assert.equal(view.kpis.working, 1)
 })
+
+test('a finished session Orca marks read counts as seen without opening it here', () => {
+  const snap = sampleSnapshot(NOW)
+  const [permission, done] = snap.waiting
+  done.read = true
+  const view = buildView(snap, {})
+  assert.deepEqual(view.looked.map((a) => a.key), [done.key])
+  // A permission request still waits on you, read or not.
+  permission.read = true
+  assert.deepEqual(buildView(snap, {}).fresh.map((a) => a.key), [permission.key])
+})

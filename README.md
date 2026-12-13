@@ -42,7 +42,7 @@ Let's get back to work 🙂
 - 🚦 **See every session's state:** permission, question, idle, done or working, each with its own icon and color. Only what needs you moves.
 - 🗺 **Org chart:** you → projects → open sessions, with the projects that need you first.
 - 🎯 **What to do now:** the sessions that have waited on you the longest, with their last message.
-- 👀 **Put seen sessions aside:** finished ones you already opened stop counting as pending, until the agent moves again.
+- 👀 **Put seen sessions aside:** finished ones you already opened (here or in Orca) stop counting as pending, until the agent moves again.
 - 😴 **Catch stuck agents:** sessions Orca still calls "working" but that were cut off show up as idle, waiting on you.
 - 🌳 **Every worktree, by project:** branch, PR state, checks and how many agents wait or work there.
 - 🔀 **PRs that need you:** failing checks first, then running, ready for review and drafts.
@@ -130,7 +130,8 @@ With *Reduce motion* turned on in macOS, nothing moves.
   runs `orca environment list --json` and, for each paired server,
   `orca worktree ps --environment <id> --json`, and builds those
   worktrees from its answer, in projects named `repo @ server`. A server
-  that fails or takes more than 3 s is left out of that round, and after
+  that fails or takes more than 3 s is left out of that round, with a line
+  in the panel saying why, and after
   the first read the snapshot never waits for them: it uses the last
   answer while a new one is read.
 - **Orca Bots:** every 10 s, in the background, the worker runs
