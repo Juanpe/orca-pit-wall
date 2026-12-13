@@ -2,7 +2,7 @@
 // who is waiting on you, and every worktree. It reads everything from the plugin's worker.
 import '../src/protocol'
 import type { FrameEvents } from 'orca/frame'
-import { isRemoteWorkspace, type AgentRow, type BotRow, type PrInfo, type RowState, type Snapshot, type WorktreeRow } from '../src/protocol'
+import { isRemoteWorkspace, type AgentRow, type BotRow, type PrInfo, type RemoteIssue, type RowState, type Snapshot, type WorktreeRow } from '../src/protocol'
 import { short } from '../src/time'
 import {
   buildView,
@@ -109,6 +109,8 @@ function openRow(row: AgentRow): void {
 
 function open(workspaceId: string, terminalId?: string | null): void {
   if (isRemoteWorkspace(workspaceId)) return
+  // A chat whose workspace Orca does not list: there is nothing to open.
+  if (!workspaceId) return
   const input = terminalId ? { workspaceId, terminalId } : { workspaceId }
   orca.plugin.request('open', input).catch((e: unknown) => {
     error = `Could not open: ${e instanceof Error ? e.message : String(e)}`
@@ -214,12 +216,15 @@ const isNew = (a: AgentRow, isSeen: boolean): boolean => a.state === 'done' && !
 const NEW = '<span class="new">NEW</span>'
 /** A headless session Orca runs as a worker: no terminal, a click opens its workspace. */
 const WORKER = '<span class="worker" title="Headless worker: no terminal, opens its workspace">WORKER</span>'
+/** An Orca chat session: a conversation with no terminal of its own. */
+const CHAT = '<span class="worker" title="An Orca chat session: a conversation, not a terminal">CHAT</span>'
 /** A session or worktree on a paired Orca server: its name, and no click (Orca can't show it here yet). */
 const hostTag = (host: string | undefined): string =>
   host
     ? `<span class="worker" title="${esc(`On ${host}, a paired Orca server: open it from Orca's sidebar`)}">${esc(host.toUpperCase())}</span>`
     : ''
-const worker = (a: AgentRow): string => (a.headless ? WORKER : '') + hostTag(a.host)
+const worker = (a: AgentRow): string =>
+  (a.headless ? WORKER : '') + (a.chat ? CHAT : '') + hostTag(a.host)
 
 const PR_GLYPH =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M6 9v12"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/></svg>'
@@ -257,6 +262,7 @@ function office(o: View['offices'][number]): string {
   const parts = [
     o.fresh ? `${o.fresh} waiting` : '',
     o.working ? `${o.working} working` : '',
+    o.quiet ? `${o.quiet} finished` : '',
     o.seen ? `${o.seen} seen` : ''
   ].filter(Boolean)
   return `<div class="office${o.fresh ? ' hot' : ''}" data-office>
@@ -407,10 +413,18 @@ function todo(view: View): string {
     ${all > shown ? `<button class="hint" data-tab="sessions">See all ${all} →</button>` : ''}`
 }
 
+/** Chats whose turn is over: there, but not waiting on you, so they stay out of the way. */
+function quietList(view: View): string {
+  if (!view.quiet.length) return ''
+  return `<details><summary><h2><span>Finished chats</span><span>${view.quiet.length}</span></h2></summary>
+    ${view.quiet.map((a) => item(a, true)).join('')}</details>`
+}
+
 function sessions(view: View): string {
   return `
     ${list('Waiting on you', view.fresh, 'Nothing new. All seen or working.', false, view.botsNeedYou)}
     ${list('Working now', view.working, 'No active agents.', false, view.botsWorking)}
+    ${quietList(view)}
     ${seenList(view)}`
 }
 
@@ -464,6 +478,13 @@ function prs(view: View): string {
     ${p.active ? '' : `<div class="empty">No open pull requests.</div>`}
     ${finished}
     <p class="hint">Click a PR → open its worktree.</p>`
+}
+
+/** A paired server that is not answering: its sessions are missing, and the panel says so. */
+function remoteAlert(r: RemoteIssue): string {
+  return `<div class="alert" style="--c:var(--c-idle)" title="${esc(r.error)}">
+    <b>${esc(r.name)}</b> is not answering (${ago(r.since)}): its sessions are left out.
+  </div>`
 }
 
 function header(): string {
@@ -526,7 +547,8 @@ function draw(): void {
     error ? `<div class="alert" style="--c:var(--c-blocked)">${esc(error)}</div>` : '',
     snap.enrichmentError
       ? `<div class="alert" style="--c:var(--c-waiting)">No PRs or last messages: “orca worktree ps” failed.</div>`
-      : ''
+      : '',
+    (snap.remoteIssues ?? []).map(remoteAlert).join('')
   ].join('')
   const body =
     tab === 'overview'

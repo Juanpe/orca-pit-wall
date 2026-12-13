@@ -10,6 +10,12 @@ export const seenKey = (a: AgentRow): string => `${a.sessionId}|${a.state}|${a.s
 /** Only finished or idle sessions can be put aside; a question or a permission still waits. */
 export const canBeSeen = (a: AgentRow): boolean => a.state === 'done' || a.state === 'idle'
 
+/**
+ * A chat whose turn is over: it is not waiting on you, it is only there to be looked at. It does
+ * not count as something to do, and it is kept out of the way in the panel.
+ */
+export const isQuiet = (a: AgentRow): boolean => a.chat === true && a.state === 'done'
+
 /** Most urgent first within a project: permission, question, idle, done, working. */
 const URGENCY: Record<RowState, number> = { blocked: 0, waiting: 1, idle: 2, done: 3, working: 4 }
 
@@ -19,11 +25,15 @@ export type Office = {
   fresh: number
   working: number
   seen: number
+  /** Finished chats: there, but not waiting on you. */
+  quiet: number
 }
 
 export type View = {
   fresh: AgentRow[]
   looked: AgentRow[]
+  /** Finished chat sessions: shown, but out of the way. */
+  quiet: AgentRow[]
   working: AgentRow[]
   offices: Office[]
   /** Bots with an item or chat waiting on you; they go first under "What to do now". */
@@ -36,19 +46,21 @@ export type View = {
 
 export function buildView(snap: Snapshot, seen: Seen): View {
   const isSeen = (a: AgentRow) => canBeSeen(a) && seen[seenKey(a)] === true
-  const fresh = snap.waiting.filter((a) => !isSeen(a))
+  const fresh = snap.waiting.filter((a) => !isSeen(a) && !isQuiet(a))
   const looked = snap.waiting.filter(isSeen)
+  const quiet = snap.waiting.filter((a) => isQuiet(a) && !isSeen(a))
 
   const byProject = new Map<string, Office>()
   for (const a of [...snap.waiting, ...snap.working]) {
     let office = byProject.get(a.project)
     if (!office) {
-      office = { project: a.project, sessions: [], fresh: 0, working: 0, seen: 0 }
+      office = { project: a.project, sessions: [], fresh: 0, working: 0, seen: 0, quiet: 0 }
       byProject.set(a.project, office)
     }
     office.sessions.push(a)
     if (a.state === 'working') office.working++
     else if (isSeen(a)) office.seen++
+    else if (isQuiet(a)) office.quiet++
     else office.fresh++
   }
   const offices = [...byProject.values()]
@@ -73,6 +85,7 @@ export function buildView(snap: Snapshot, seen: Seen): View {
   return {
     fresh,
     looked,
+    quiet,
     working: snap.working,
     offices,
     botsNeedYou,

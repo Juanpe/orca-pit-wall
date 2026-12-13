@@ -97,6 +97,14 @@ test('snapshot adds the paired servers that answer and skips the ones that fail 
       snap.working.map((a) => [a.project, a.workspace, a.title, a.host, a.terminalId]),
       [['api @ colima', 'api-fix', 'Fix the thing', 'colima', null]]
     )
+    // A chat session has no terminal, so the API leaves it out: it comes from `orca agent list`.
+    const chat = snap.waiting.find((a) => a.chat === true)
+    assert.deepEqual(
+      chat ? [chat.title, chat.state, chat.project, chat.workspace, chat.terminalId, chat.lastMessage] : null,
+      ['Review the PR', 'waiting', 'storefront', 'menu-top', null, 'Shall I open it?']
+    )
+    // The paired servers that did not answer are reported, so the panel can say their sessions are missing.
+    assert.deepEqual(snap.remoteIssues.map((r) => r.name).sort(), ['broken', 'slow'])
     const remote = snap.worktrees.find((w) => w.host === 'colima')
     assert.equal(remote?.pr?.title, '#4')
     assert.equal(snap.worktrees.length, 2)
