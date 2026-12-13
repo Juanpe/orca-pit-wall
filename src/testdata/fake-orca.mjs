@@ -31,6 +31,22 @@ if (args === 'worktree ps --json') {
       }
     ]
   })
+} else if (args === 'agent list --json') {
+  ok({
+    agents: [
+      {
+        orcaSessionId: 'chat-1',
+        kind: 'chat',
+        agent: 'claude',
+        state: 'waiting',
+        title: 'Review the PR',
+        lastAssistantMessage: 'Shall I open it?',
+        workspace: 'menu-top',
+        repo: 'storefront',
+        updatedAt: 11
+      }
+    ]
+  })
 } else if (args === 'bot list --json') {
   ok({ bots: [{ id: 'b1', name: 'Otto' }], unreachable: [] })
 } else if (args === 'bot item list --bot Otto --status needs_you,in_progress --limit 100 --json') {

@@ -28,6 +28,18 @@ test('a seen finished session leaves "waiting on you"; a permission prompt never
   assert.deepEqual([office.fresh, office.seen], [0, 1])
 })
 
+test('a finished chat is there, but it does not wait on you', () => {
+  const snap = sampleSnapshot(NOW)
+  const chat = { ...snap.waiting[1], key: 'chat-1', chat: true, state: 'done' as const }
+  const withChat = { ...snap, waiting: [snap.waiting[0], chat] }
+  const view = buildView(withChat, {})
+  assert.deepEqual(view.fresh.map((a) => a.key), [snap.waiting[0].key])
+  assert.deepEqual(view.quiet.map((a) => a.key), ['chat-1'])
+  assert.equal(view.kpis.fresh, 1)
+  const office = view.offices.find((o) => o.project === chat.project)!
+  assert.deepEqual([office.fresh, office.quiet], [0, 1])
+})
+
 test('a seen session that changes state is new again', () => {
   const snap = sampleSnapshot(NOW)
   const done = snap.waiting[1]

@@ -1,5 +1,15 @@
 import { assert, test } from 'orca/testing'
-import { buildSnapshot, flatten, mergeSnapshots, remoteSnapshot, workspacesFromCli, type ApiWorkspace, type CliWorktree } from './model'
+import {
+  buildSnapshot,
+  chatRows,
+  flatten,
+  mergeSnapshots,
+  remoteSnapshot,
+  workspacesFromCli,
+  type ApiWorkspace,
+  type CliSession,
+  type CliWorktree
+} from './model'
 
 const NOW = 1_000_000_000
 
@@ -110,6 +120,51 @@ test('works without the CLI: API data only', () => {
     [['Claude Code', null]]
   )
   assert.equal(snap.worktrees[0].pr, null)
+})
+
+test('the chat sessions the API leaves out are read from the CLI', () => {
+  const sessions: CliSession[] = [
+    {
+      orcaSessionId: 'chat-1',
+      kind: 'chat',
+      agent: 'claude',
+      state: 'waiting',
+      title: 'Fix the button',
+      lastAssistantMessage: '**Shall I** edit `index.ts`?',
+      workspace: 'menu-top',
+      repo: 'storefront',
+      updatedAt: NOW - 60_000
+    },
+    {
+      orcaSessionId: 'chat-2',
+      kind: 'chat',
+      agent: 'pi',
+      state: 'done',
+      title: 'Ship it',
+      workspace: 'menu-top',
+      repo: 'storefront',
+      updatedAt: NOW - 120_000
+    },
+    // A terminal agent: the API already knows it, so the CLI does not add it again.
+    { orcaSessionId: 'chat-3', kind: 'terminal', agent: 'pi', state: 'working', workspace: 'menu-top' }
+  ]
+  const rows = chatRows(sessions, api, new Set(), NOW)
+  assert.deepEqual(
+    rows.map((r) => [r.title, r.state, r.project, r.workspace, r.terminalId, r.chat, r.lastMessage]),
+    [
+      ['Fix the button', 'waiting', 'storefront', 'menu-top', null, true, 'Shall I edit index.ts?'],
+      ['Ship it', 'done', 'storefront', 'menu-top', null, true, null]
+    ]
+  )
+  // The workspace it belongs to, so a click can open it.
+  assert.equal(rows[0].workspaceId, 'identity:wt2:local:aaa')
+})
+
+test('a session the API already shows is not shown twice', () => {
+  const sessions: CliSession[] = [
+    { orcaSessionId: 'abc', kind: 'chat', agent: 'pi', state: 'working', workspace: 'menu-top' }
+  ]
+  assert.deepEqual(chatRows(sessions, api, new Set(['abc']), NOW), [])
 })
 
 test('flatten keeps one readable line and cuts it', () => {

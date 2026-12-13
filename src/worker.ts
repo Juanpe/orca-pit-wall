@@ -17,6 +17,7 @@ import {
   type CliWorktree
 } from './model'
 import { buildBots, type BotData, type CliBot, type CliBotItem } from './bots'
+import { chatRows, type CliSession } from './model'
 import type { Snapshot } from './protocol'
 
 declare const process: { env: Record<string, string | undefined>; execPath: string; platform: string }
@@ -200,6 +201,21 @@ export default function activate(orca: OrcaWorkerApi): void {
     return botCache ? botCache.result : botInFlight
   }
 
+  /**
+   * Every session Orca runs, read with `orca agent list`: the chats with no terminal of their own,
+   * and the terminals the API already knows. A CLI that cannot answer leaves them out.
+   */
+  async function listSessions(): Promise<CliSession[]> {
+    const bin = workingBin ?? cliCandidates()[0]
+    try {
+      const result = await runOrca<{ agents?: CliSession[] }>(bin, ['agent', 'list'], CLI_TIMEOUT_MS)
+      return result.agents ?? []
+    } catch (e) {
+      orca.log(`orca agent list failed: ${e instanceof Error ? e.message : String(e)}`)
+      return []
+    }
+  }
+
   async function workspaces(): Promise<ApiWorkspace[]> {
     const { workspaces } = await orca.host.call('workspace.list', { includeStatus: true })
     return mapLimit(workspaces, AGENT_CALLS_IN_PARALLEL, async (w) => {
@@ -219,11 +235,40 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   orca.panels.handle('snapshot', async (): Promise<Snapshot> => {
-    const [ws, enrichment, paired, botData] = await Promise.all([workspaces(), cli(), remotes(), bots()])
+    const [ws, enrichment, paired, botData, sessions] = await Promise.all([
+      workspaces(),
+      cli(),
+      remotes(),
+      bots(),
+      listSessions()
+    ])
     const now = Date.now()
     const local = {
       ...buildSnapshot(ws, enrichment.worktrees, now, enrichment.error),
       bots: buildBots(botData, enrichment.worktrees, now)
+    }
+    // Orca's chat sessions have no terminal, so the API leaves them out: they are read with the
+    // CLI. The ones the API did show are not repeated, and a bot's own chats stay bots.
+    const known = new Set<string>()
+    for (const a of [...local.waiting, ...local.working]) {
+      known.add(
+        a.sessionId.startsWith('orca_session_id:')
+          ? a.sessionId.slice('orca_session_id:'.length)
+          : a.sessionId
+      )
+    }
+    const botHomes = new Set(
+      (enrichment.worktrees ?? []).filter((w) => w.botHome).map((w) => w.displayName ?? '')
+    )
+    const chats = chatRows(
+      sessions.filter((s) => !botHomes.has(s.workspace ?? '')),
+      ws,
+      known,
+      now
+    )
+    for (const row of chats) {
+      if (row.state === 'working') local.working.push(row)
+      else local.waiting.push(row)
     }
     return mergeSnapshots(
       local,
