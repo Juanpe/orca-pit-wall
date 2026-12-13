@@ -1,7 +1,7 @@
 // Pure logic: joins what the plugin API reports with what `orca worktree ps --json` adds
 // (PRs, session titles, last messages), and sorts it into the panel's sections.
 // No Orca calls here, so src/model.test.ts can feed it fixtures.
-import { REMOTE_PREFIX, type AgentRow, type AgentState, type PrInfo, type Snapshot, type WorktreeRow } from './protocol'
+import { REMOTE_PREFIX, type AgentRow, type AgentState, type PrInfo, type RowState, type Snapshot, type WorktreeRow } from './protocol'
 export { isRemoteWorkspace } from './protocol'
 
 /** A `workspace.list` row with its `agents.list` answer. */
@@ -80,6 +80,74 @@ const MESSAGE_MAX = 140
 const ACTIVITY_MAX = 60
 /** API and CLI stamps of the same state can differ by a few ms. */
 const SAME_STATE_MS = 2000
+
+/**
+ * One session from `orca agent list --json`: a chat Orca runs, with no terminal of its own.
+ * The plugin API's `agents.list` leaves these out (it reports terminals, and a chat has none),
+ * so they are read with the CLI.
+ */
+export type CliSession = {
+  orcaSessionId: string
+  /** `chat` for a conversation, `terminal` for an agent running in a terminal. */
+  kind?: string | null
+  agent?: string | null
+  state?: string | null
+  title?: string | null
+  lastAssistantMessage?: string | null
+  /** The workspace's name, as Orca knows it. */
+  workspace?: string | null
+  /** The project's name. */
+  repo?: string | null
+  /** The worktree the session runs in; `botHome` workspaces are the bots' own, shown as bots. */
+  worktreeId?: string | null
+  updatedAt?: number | null
+}
+
+/** What a session's state means to the panel. */
+const SESSION_STATES: Record<string, RowState> = {
+  working: 'working',
+  blocked: 'blocked',
+  waiting: 'waiting',
+  done: 'done'
+}
+
+/**
+ * Orca's chat sessions, as rows for the panel. A chat has no terminal, so the API leaves it out;
+ * `orca agent list` names it, its state and its last answer.
+ *
+ * `known` holds the sessions the API path already showed (by Orca session id), so a chat that is
+ * also a live worker is not counted twice.
+ */
+export function chatRows(
+  sessions: CliSession[],
+  workspaces: ApiWorkspace[],
+  known: Set<string>,
+  now: number
+): AgentRow[] {
+  const rows: AgentRow[] = []
+  for (const s of sessions) {
+    if (!s.orcaSessionId || s.kind !== 'chat') continue
+    if (known.has(s.orcaSessionId)) continue
+    const ws = workspaces.find((w) => w.name === s.workspace)
+    const project = ws?.project ?? s.repo ?? s.workspace ?? 'Orca'
+    rows.push({
+      key: `chat|${s.orcaSessionId}`,
+      state: SESSION_STATES[s.state ?? ''] ?? 'idle',
+      since: s.updatedAt ?? now,
+      project,
+      workspace: ws?.name ?? s.workspace ?? project,
+      workspaceId: ws?.id ?? '',
+      title: cleanTitle(s.title) ?? s.agent ?? 'Agent',
+      lastMessage: flatten(s.lastAssistantMessage),
+      activity: null,
+      terminalId: null,
+      sessionId: s.orcaSessionId,
+      headless: false,
+      chat: true
+    })
+  }
+  return rows
+}
 
 /** One readable line from an agent's markdown answer. */
 export function flatten(text: string | null | undefined, max = MESSAGE_MAX): string | null {

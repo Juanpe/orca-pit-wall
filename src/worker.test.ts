@@ -1,4 +1,5 @@
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
+import { fileURLToPath } from 'node:url'
 import * as main from './worker'
 
 // Keep the test away from the real `orca` CLI: enrichment fails and the API data still shows.
@@ -7,10 +8,14 @@ import * as main from './worker'
 
 /**
  * The fake CLI is a Node script. Windows cannot exec a `.mjs` file directly, and Node refuses to
- * spawn a `.cmd` without a shell, so the tests that need a child CLI only run on macOS and Linux.
+ * spawn a `.cmd` without a shell, so the CLI is run as `node <script>`: the worker takes the
+ * arguments to place before the command from `PIT_WALL_ORCA_ARGS`.
  */
-const canRunFakeCli =
-  (globalThis as unknown as { process: { platform: string } }).process.platform !== 'win32'
+function useFakeCli(): void {
+  const env = (globalThis as unknown as { process: { env: Record<string, string> } }).process.env
+  env.PIT_WALL_ORCA_BIN = (globalThis as unknown as { process: { execPath: string } }).process.execPath
+  env.PIT_WALL_ORCA_ARGS = fileURLToPath(new URL('./testdata/fake-orca.mjs', import.meta.url))
+}
 
 const workspaces = {
   workspaces: [
@@ -80,10 +85,10 @@ test('open shows the workspace of a headless worker, which has no terminal', asy
 })
 
 test('snapshot adds the paired servers that answer and skips the ones that fail or are slow', async () => {
-  if (!canRunFakeCli) return
   const env = (globalThis as unknown as { process: { env: Record<string, string> } }).process.env
   const before = env.PIT_WALL_ORCA_BIN
-  env.PIT_WALL_ORCA_BIN = new URL('./testdata/fake-orca.mjs', import.meta.url).pathname
+  const beforeArgs = env.PIT_WALL_ORCA_ARGS
+  useFakeCli()
   env.PIT_WALL_REMOTE_TIMEOUT_MS = '1000'
   try {
     const host = mockHost({ results: { 'workspace.list': workspaces, 'agents.list': agents, 'workspace.open': { opened: true } } })
@@ -97,6 +102,12 @@ test('snapshot adds the paired servers that answer and skips the ones that fail 
       snap.working.map((a) => [a.project, a.workspace, a.title, a.host, a.terminalId]),
       [['api @ colima', 'api-fix', 'Fix the thing', 'colima', null]]
     )
+    // A chat session has no terminal, so the API leaves it out: it comes from `orca agent list`.
+    const chat = snap.waiting.find((a) => a.chat === true)
+    assert.deepEqual(
+      chat ? [chat.title, chat.state, chat.project, chat.workspace, chat.terminalId, chat.lastMessage] : null,
+      ['Review the PR', 'waiting', 'storefront', 'menu-top', null, 'Shall I open it?']
+    )
     const remote = snap.worktrees.find((w) => w.host === 'colima')
     assert.equal(remote?.pr?.title, '#4')
     assert.equal(snap.worktrees.length, 2)
@@ -108,15 +119,17 @@ test('snapshot adds the paired servers that answer and skips the ones that fail 
     await worker.deactivate()
   } finally {
     env.PIT_WALL_ORCA_BIN = before
+    if (beforeArgs === undefined) delete env.PIT_WALL_ORCA_ARGS
+    else env.PIT_WALL_ORCA_ARGS = beforeArgs
     delete env.PIT_WALL_REMOTE_TIMEOUT_MS
   }
 })
 
 test('snapshot lists the bots that need you, and openBot opens the bot\'s chat', async () => {
-  if (!canRunFakeCli) return
   const env = (globalThis as unknown as { process: { env: Record<string, string> } }).process.env
   const before = env.PIT_WALL_ORCA_BIN
-  env.PIT_WALL_ORCA_BIN = new URL('./testdata/fake-orca.mjs', import.meta.url).pathname
+  const beforeArgs = env.PIT_WALL_ORCA_ARGS
+  useFakeCli()
   try {
     const host = mockHost({ results: { 'workspace.list': workspaces, 'agents.list': agents, 'workspace.open': { opened: true } } })
     const worker = await mountWorker(main, { host })
@@ -132,6 +145,8 @@ test('snapshot lists the bots that need you, and openBot opens the bot\'s chat',
     await worker.deactivate()
   } finally {
     env.PIT_WALL_ORCA_BIN = before
+    if (beforeArgs === undefined) delete env.PIT_WALL_ORCA_ARGS
+    else env.PIT_WALL_ORCA_ARGS = beforeArgs
   }
 })
 

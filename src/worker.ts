@@ -17,6 +17,7 @@ import {
   type CliWorktree
 } from './model'
 import { buildBots, type BotData, type CliBot, type CliBotItem } from './bots'
+import { chatRows, type CliSession } from './model'
 import type { Snapshot } from './protocol'
 
 declare const process: { env: Record<string, string | undefined>; execPath: string; platform: string }
@@ -38,6 +39,14 @@ function cliCandidates(): string[] {
   return candidates
 }
 const CLI_TIMEOUT_MS = 8000
+/**
+ * Arguments placed before the command, e.g. `node script.mjs` to run a stand-in for the CLI.
+ * The tests set them; the plugin itself never does.
+ */
+function cliPrefix(): string[] {
+  const prefix = process.env.PIT_WALL_ORCA_ARGS
+  return prefix ? prefix.split(' ').filter(Boolean) : []
+}
 /** A paired server answers in about half a second; one that takes longer is skipped this round. */
 function remoteTimeoutMs(): number {
   return Number(process.env.PIT_WALL_REMOTE_TIMEOUT_MS) || 3000
@@ -55,7 +64,7 @@ type CliResult = { worktrees: CliWorktree[] | null; error: string | null }
 /** Runs `orca <args> --json` and answers its `result`. */
 function runOrca<T>(bin: string, args: string[], timeout: number): Promise<T> {
   return new Promise((resolve, reject) => {
-    execFile(bin, [...args, '--json'], { timeout, maxBuffer: 32 * 1024 * 1024 }, (error, stdout) => {
+    execFile(bin, [...cliPrefix(), ...args, '--json'], { timeout, maxBuffer: 32 * 1024 * 1024 }, (error, stdout) => {
       if (error) return reject(error)
       try {
         const parsed = JSON.parse(stdout)
@@ -200,6 +209,21 @@ export default function activate(orca: OrcaWorkerApi): void {
     return botCache ? botCache.result : botInFlight
   }
 
+  /**
+   * Every session Orca runs, read with `orca agent list`: the chats with no terminal of their own,
+   * and the terminals the API already knows. A CLI that cannot answer leaves them out.
+   */
+  async function listSessions(): Promise<CliSession[]> {
+    const bin = workingBin ?? cliCandidates()[0]
+    try {
+      const result = await runOrca<{ agents?: CliSession[] }>(bin, ['agent', 'list'], CLI_TIMEOUT_MS)
+      return result.agents ?? []
+    } catch (e) {
+      orca.log(`orca agent list failed: ${e instanceof Error ? e.message : String(e)}`)
+      return []
+    }
+  }
+
   async function workspaces(): Promise<ApiWorkspace[]> {
     const { workspaces } = await orca.host.call('workspace.list', { includeStatus: true })
     return mapLimit(workspaces, AGENT_CALLS_IN_PARALLEL, async (w) => {
@@ -219,11 +243,40 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   orca.panels.handle('snapshot', async (): Promise<Snapshot> => {
-    const [ws, enrichment, paired, botData] = await Promise.all([workspaces(), cli(), remotes(), bots()])
+    const [ws, enrichment, paired, botData, sessions] = await Promise.all([
+      workspaces(),
+      cli(),
+      remotes(),
+      bots(),
+      listSessions()
+    ])
     const now = Date.now()
     const local = {
       ...buildSnapshot(ws, enrichment.worktrees, now, enrichment.error),
       bots: buildBots(botData, enrichment.worktrees, now)
+    }
+    // Orca's chat sessions have no terminal, so the API leaves them out: they are read with the
+    // CLI. The ones the API did show are not repeated, and a bot's own chats stay bots.
+    const known = new Set<string>()
+    for (const a of [...local.waiting, ...local.working]) {
+      known.add(
+        a.sessionId.startsWith('orca_session_id:')
+          ? a.sessionId.slice('orca_session_id:'.length)
+          : a.sessionId
+      )
+    }
+    const botHomes = new Set(
+      (enrichment.worktrees ?? []).filter((w) => w.botHome).map((w) => w.displayName ?? '')
+    )
+    const chats = chatRows(
+      sessions.filter((s) => !botHomes.has(s.workspace ?? '')),
+      ws,
+      known,
+      now
+    )
+    for (const row of chats) {
+      if (row.state === 'working') local.working.push(row)
+      else local.waiting.push(row)
     }
     return mergeSnapshots(
       local,
