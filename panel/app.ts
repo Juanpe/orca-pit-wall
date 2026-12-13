@@ -2,7 +2,7 @@
 // who is waiting on you, and every worktree. It reads everything from the plugin's worker.
 import '../src/protocol'
 import type { FrameEvents } from 'orca/frame'
-import { isRemoteWorkspace, type AgentRow, type BotRow, type PrInfo, type RowState, type Snapshot, type WorktreeRow } from '../src/protocol'
+import { isRemoteWorkspace, type AgentRow, type BotRow, type PrInfo, type RemoteIssue, type RowState, type Snapshot, type WorktreeRow } from '../src/protocol'
 import { short } from '../src/time'
 import {
   buildView,
@@ -480,6 +480,13 @@ function prs(view: View): string {
     <p class="hint">Click a PR → open its worktree.</p>`
 }
 
+/** A paired server that is not answering: its sessions are missing, and the panel says so. */
+function remoteAlert(r: RemoteIssue): string {
+  return `<div class="alert" style="--c:var(--c-idle)" title="${esc(r.error)}">
+    <b>${esc(r.name)}</b> is not answering (${ago(r.since)}): its sessions are left out.
+  </div>`
+}
+
 function header(): string {
   const live = liveText()
   return `<header>
@@ -540,7 +547,8 @@ function draw(): void {
     error ? `<div class="alert" style="--c:var(--c-blocked)">${esc(error)}</div>` : '',
     snap.enrichmentError
       ? `<div class="alert" style="--c:var(--c-waiting)">No PRs or last messages: “orca worktree ps” failed.</div>`
-      : ''
+      : '',
+    (snap.remoteIssues ?? []).map(remoteAlert).join('')
   ].join('')
   const body =
     tab === 'overview'

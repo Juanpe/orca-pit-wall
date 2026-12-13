@@ -88,6 +88,16 @@ export type BotRow = {
   running: number
 }
 
+/** A paired Orca server that is not answering: its sessions are left out of the panel. */
+export type RemoteIssue = {
+  id: string
+  name: string
+  /** What the CLI said the last time, e.g. "Could not connect to the remote Orca runtime." */
+  error: string
+  /** Since when it stopped answering (ms epoch). */
+  since: number
+}
+
 export type Snapshot = {
   generatedAt: number
   waiting: AgentRow[]
@@ -97,6 +107,8 @@ export type Snapshot = {
   bots: BotRow[]
   /** Set when `orca worktree ps` could not run: PRs and last messages are missing. */
   enrichmentError: string | null
+  /** Paired servers that are not answering; their sessions are missing from this snapshot. */
+  remoteIssues: RemoteIssue[]
 }
 
 declare module 'orca' {

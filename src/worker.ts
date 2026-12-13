@@ -17,6 +17,7 @@ import {
   type CliWorktree
 } from './model'
 import { buildBots, type BotData, type CliBot, type CliBotItem } from './bots'
+import { createRemoteProbe, REMOTE_LOG_THROTTLE_MS } from './remotes'
 import { chatRows, type CliSession } from './model'
 import type { Snapshot } from './protocol'
 
@@ -91,6 +92,14 @@ export default function activate(orca: OrcaWorkerApi): void {
   let cliCache: { at: number; result: CliResult } | null = null
   let cliInFlight: Promise<CliResult> | null = null
   let workingBin: string | null = null
+  /** The paired servers: which ones are down, for how long, and which ones are gone for good. */
+  const remoteProbe = createRemoteProbe((message) => orca.log(message))
+  /** When the Orca CLI stopped working, so its failure is written about once, not every round. */
+  let cliBrokenSince = 0
+  /** The same, for the list of paired servers. */
+  let envListBrokenSince = 0
+  /** The same, for the list of sessions. */
+  let agentListBrokenSince = 0
 
   async function readCli(): Promise<CliResult> {
     let lastError = 'orca not found'
@@ -98,13 +107,26 @@ export default function activate(orca: OrcaWorkerApi): void {
       try {
         const worktrees = await runCli(bin)
         workingBin = bin
+        if (cliBrokenSince) {
+          cliBrokenSince = 0
+          orca.log('orca worktree ps works again')
+        }
         return { worktrees, error: null }
       } catch (e) {
         lastError = e instanceof Error ? e.message : String(e)
       }
     }
     workingBin = null
-    orca.log(`orca worktree ps failed: ${lastError}`)
+    // A broken CLI is written about once, then every so often: the same line every few seconds
+    // makes the log unreadable, and the panel already says that PRs and last messages are missing.
+    const now = Date.now()
+    if (!cliBrokenSince) {
+      cliBrokenSince = now
+      orca.log(`orca worktree ps failed: ${lastError}`)
+    } else if (now - cliBrokenSince >= REMOTE_LOG_THROTTLE_MS) {
+      cliBrokenSince = now
+      orca.log(`orca worktree ps still fails: ${lastError}`)
+    }
     return { worktrees: null, error: lastError }
   }
 
@@ -122,19 +144,33 @@ export default function activate(orca: OrcaWorkerApi): void {
     let envs: CliEnvironment[]
     try {
       const result = await runOrca<{ environments?: CliEnvironment[] }>(bin, ['environment', 'list'], remoteTimeoutMs())
-      envs = (result.environments ?? []).filter((e) => e?.id && e.id !== 'local')
+      envs = (result.environments ?? []).filter((e) => e?.id && e.id !== 'local' && !remoteProbe.forgotten.has(e.id))
     } catch (e) {
-      orca.log(`orca environment list failed: ${e instanceof Error ? e.message : String(e)}`)
+      // Throttled like the other CLI failures: the same line every round is noise.
+      const message = e instanceof Error ? e.message : String(e)
+      const now = Date.now()
+      if (!envListBrokenSince) {
+        envListBrokenSince = now
+        orca.log(`orca environment list failed: ${message}`)
+      } else if (now - envListBrokenSince >= REMOTE_LOG_THROTTLE_MS) {
+        envListBrokenSince = now
+        orca.log(`orca environment list still fails: ${message}`)
+      }
       return []
     }
+    // A pairing that was removed is not asked for again, and stops being reported as down.
+    remoteProbe.sync(envs.map((e) => ({ id: e.id, name: e.name || e.id })))
     const answers = await Promise.all(
       envs.map((env) =>
-        runOrca<{ worktrees?: CliWorktree[] }>(bin, ['worktree', 'ps', '--environment', env.id], remoteTimeoutMs())
-          .then((r): Remote => ({ env: { id: env.id, name: env.name || env.id }, worktrees: r.worktrees ?? [] }))
-          .catch((e) => {
-            orca.log(`paired server ${env.name || env.id} skipped: ${e instanceof Error ? e.message : String(e)}`)
-            return null
-          })
+        remoteProbe
+          .probe({ id: env.id, name: env.name || env.id }, () =>
+            runOrca<{ worktrees?: CliWorktree[] }>(
+              bin,
+              ['worktree', 'ps', '--environment', env.id],
+              remoteTimeoutMs()
+            )
+          )
+          .then((r) => (r ? ({ env: { id: env.id, name: env.name || env.id }, worktrees: r.worktrees as CliWorktree[] }) : null))
       )
     )
     return answers.filter((a): a is Remote => a !== null)
@@ -211,7 +247,15 @@ export default function activate(orca: OrcaWorkerApi): void {
       const result = await runOrca<{ agents?: CliSession[] }>(bin, ['agent', 'list'], CLI_TIMEOUT_MS)
       return result.agents ?? []
     } catch (e) {
-      orca.log(`orca agent list failed: ${e instanceof Error ? e.message : String(e)}`)
+      const message = e instanceof Error ? e.message : String(e)
+      const now = Date.now()
+      if (!agentListBrokenSince) {
+        agentListBrokenSince = now
+        orca.log(`orca agent list failed: ${message}`)
+      } else if (now - agentListBrokenSince >= REMOTE_LOG_THROTTLE_MS) {
+        agentListBrokenSince = now
+        orca.log(`orca agent list still fails: ${message}`)
+      }
       return []
     }
   }
@@ -245,17 +289,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     const now = Date.now()
     const local = {
       ...buildSnapshot(ws, enrichment.worktrees, now, enrichment.error),
-      bots: buildBots(botData, enrichment.worktrees, now)
+      bots: buildBots(botData, enrichment.worktrees, now),
+      remoteIssues: remoteProbe.issues()
     }
     // Orca's chat sessions have no terminal, so the API leaves them out: they are read with the
     // CLI. The ones the API did show are not repeated, and a bot's own chats stay bots.
     const known = new Set<string>()
     for (const a of [...local.waiting, ...local.working]) {
-      known.add(
-        a.sessionId.startsWith('orca_session_id:')
-          ? a.sessionId.slice('orca_session_id:'.length)
-          : a.sessionId
-      )
+      known.add(a.sessionId.startsWith('orca_session_id:') ? a.sessionId.slice('orca_session_id:'.length) : a.sessionId)
     }
     const botHomes = new Set(
       (enrichment.worktrees ?? []).filter((w) => w.botHome).map((w) => w.displayName ?? '')

@@ -348,7 +348,7 @@ export function buildSnapshot(
   working.sort((a, b) => b.since - a.since)
   worktrees.sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0))
 
-  return { generatedAt: now, waiting, working, worktrees, bots: [], enrichmentError }
+  return { generatedAt: now, waiting, working, worktrees, bots: [], enrichmentError, remoteIssues: [] }
 }
 
 /** A paired Orca server, from `orca environment list --json`. */
@@ -410,6 +410,7 @@ export function mergeSnapshots(local: Snapshot, remotes: Snapshot[]): Snapshot {
     ...local,
     waiting: all.flatMap((s) => s.waiting).sort((a, b) => a.since - b.since),
     working: all.flatMap((s) => s.working).sort((a, b) => b.since - a.since),
-    worktrees: all.flatMap((s) => s.worktrees).sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0))
+    worktrees: all.flatMap((s) => s.worktrees).sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0)),
+    remoteIssues: all.flatMap((s) => s.remoteIssues ?? [])
   }
 }
