@@ -27,6 +27,8 @@ export type AgentRow = {
   sessionId: string
   /** Runs without a terminal (a worker Orca dispatched): a click opens its workspace. */
   headless: boolean
+  /** An Orca chat session: a conversation with no terminal of its own. */
+  chat?: boolean
   /** The paired Orca server it runs on; absent on this machine. Remote rows can't be opened from here. */
   host?: string
 }
