@@ -13,6 +13,12 @@ export type ApiWorkspace = {
   branch: string | null
   status?: { state: string; lastActivityAt: number | null } | null
   agents: ApiAgent[]
+  /**
+   * The terminals open in this workspace now (`terminal.list`), or null when that is unknown.
+   * `agents.list` can keep a pane already closed; only these terminals count as open. When null,
+   * any terminal id an agent carries is taken as open.
+   */
+  openTerminals?: string[] | null
 }
 
 export type ApiAgent = {
@@ -176,6 +182,10 @@ export function cleanTitle(title: string | null | undefined): string | null {
 
 const isTerminal = (id: string | null | undefined): id is string => !!id && id.startsWith('term_')
 
+/** A terminal id this workspace still has open; any terminal id when its open terminals are unknown. */
+const isOpenTerminal = (ws: ApiWorkspace, id: string | null | undefined): id is string =>
+  isTerminal(id) && (!ws.openTerminals || ws.openTerminals.includes(id))
+
 /**
  * A headless session Orca runs itself, such as a worker Otto dispatched: no terminal, its address is
  * `orca_session_id:…`. Only while Orca still owns it and lists it; finished ones linger in the CLI.
@@ -203,10 +213,11 @@ export function buildSnapshot(
     ws.agents.forEach((agent, index) => {
       const match = matchAgent(agent, pool)
       if (match) pool.splice(pool.indexOf(match), 1)
-      // The API sometimes loses the terminal of a pane that is still open; the CLI keeps it.
-      const terminalId = isTerminal(agent.terminalId)
+      // The API sometimes loses the terminal of a pane that is still open; the CLI keeps it. It also
+      // keeps agents of panes already closed: their terminal is no longer among the open ones.
+      const terminalId = isOpenTerminal(ws, agent.terminalId)
         ? agent.terminalId
-        : isTerminal(match?.address)
+        : isOpenTerminal(ws, match?.address)
           ? match.address
           : null
       // With neither an open terminal nor a live headless session, it is closed: nobody is waiting there.

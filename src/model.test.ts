@@ -249,6 +249,38 @@ test('a headless worker Orca still runs counts as a session, with no terminal to
   assert.deepEqual(buildSnapshot(api, null, NOW).working, [])
 })
 
+test('an agent whose terminal was closed is gone, though agents.list still has it', () => {
+  const ws = (openTerminals: string[] | null): ApiWorkspace[] => [
+    {
+      id: 'identity:wt2:local:ccc',
+      kind: 'worktree',
+      name: 'cobro-parcial',
+      project: 'waiter-app',
+      branch: 'feature/partial-payment',
+      status: null,
+      agents: [
+        { terminalId: 'term_open', title: 'Abierta', agent: 'claude', state: 'done', stateStartedAt: NOW - 2_000 },
+        { terminalId: 'term_closed', title: 'Cerrada', agent: 'claude', state: 'done', stateStartedAt: NOW - 20_000 },
+        // The API lost the terminal and the CLI still names it, but that pane is closed too.
+        { terminalId: null, title: 'Cerrada CLI', agent: 'claude', state: 'done', stateStartedAt: NOW - 7_000 }
+      ],
+      openTerminals
+    }
+  ]
+  const cli: CliWorktree[] = [
+    {
+      worktreeId: 'x',
+      identity: { key: 'wt2:local:ccc' },
+      agents: [{ address: 'term_gone', state: 'done', stateStartedAt: NOW - 7_000 }]
+    }
+  ]
+  const snap = buildSnapshot(ws(['term_open', 'term_shell']), cli, NOW)
+  assert.deepEqual(snap.waiting.map((a) => a.terminalId), ['term_open'])
+  assert.deepEqual([snap.worktrees[0].agentsWaiting, snap.worktrees[0].agentsWorking], [1, 0])
+  // When Orca can't say which terminals are open, nothing is hidden: as before.
+  assert.deepEqual(buildSnapshot(ws(null), cli, NOW).waiting.map((a) => a.terminalId), ['term_closed', 'term_gone', 'term_open'])
+})
+
 test('cleanTitle drops Claude markup from session titles', async () => {
   const { cleanTitle } = await import('./model')
   assert.equal(cleanTitle('<local-command-caveat>Caveat: x</local-command-caveat> Revisar PR'), 'Revisar PR')
