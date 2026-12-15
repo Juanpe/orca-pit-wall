@@ -210,12 +210,27 @@ export default function activate(orca: OrcaWorkerApi): void {
     return botCache ? botCache.result : botInFlight
   }
 
+  /**
+   * The terminals open in a workspace, or null when Orca can't say (an older Orca, an error, or a
+   * list cut at its limit): then every agent with a terminal still shows, as before.
+   */
+  async function openTerminalsOf(workspaceId: string): Promise<string[] | null> {
+    try {
+      const { terminals, truncated } = await orca.host.call('terminal.list', { workspaceId })
+      return truncated ? null : terminals.map((t) => t.id)
+    } catch {
+      // Every refresh asks again; logging each failure would flood the log on an Orca without it.
+      return null
+    }
+  }
+
   async function workspaces(): Promise<ApiWorkspace[]> {
     const { workspaces } = await orca.host.call('workspace.list', { includeStatus: true })
     return mapLimit(workspaces, AGENT_CALLS_IN_PARALLEL, async (w) => {
-      const answer = await orca.host
-        .call('agents.list', { workspaceId: w.id })
-        .catch(() => ({ agents: [] }))
+      const [answer, openTerminals] = await Promise.all([
+        orca.host.call('agents.list', { workspaceId: w.id }).catch(() => ({ agents: [] })),
+        openTerminalsOf(w.id)
+      ])
       return {
         id: w.id,
         kind: w.kind,
@@ -223,7 +238,8 @@ export default function activate(orca: OrcaWorkerApi): void {
         project: w.project,
         branch: w.branch,
         status: w.status ?? null,
-        agents: answer.agents
+        agents: answer.agents,
+        openTerminals
       }
     })
   }

@@ -36,7 +36,9 @@ const agents = {
 }
 
 test('snapshot reads workspaces and their agents through the API', async () => {
-  const host = mockHost({ results: { 'workspace.list': workspaces, 'agents.list': agents } })
+  const host = mockHost({
+    results: { 'workspace.list': workspaces, 'agents.list': agents, 'terminal.list': { terminals: [{ id: 'term_1' }], truncated: false } }
+  })
   const worker = await mountWorker(main, { host })
   const snap = await worker.request('snapshot')
   assert.deepEqual(
@@ -49,6 +51,39 @@ test('snapshot reads workspaces and their agents through the API', async () => {
   assert.deepEqual(host.callsOf('agents.list')[0], { workspaceId: 'identity:wt2:local:aaa' })
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
+})
+
+test('snapshot leaves out agents whose terminal is no longer open', async () => {
+  const host = mockHost({
+    results: {
+      'workspace.list': workspaces,
+      'agents.list': {
+        agents: [
+          { terminalId: 'term_1', title: 'Abierta', agent: 'claude', state: 'done', stateStartedAt: 1 },
+          { terminalId: 'term_closed', title: 'Cerrada', agent: 'claude', state: 'done', stateStartedAt: 2 }
+        ]
+      },
+      'terminal.list': { terminals: [{ id: 'term_1', title: 'claude' }], truncated: false }
+    }
+  })
+  const worker = await mountWorker(main, { host })
+  const snap = await worker.request('snapshot')
+  assert.deepEqual(snap.waiting.map((a) => a.title), ['Abierta'])
+  assert.deepEqual(host.callsOf('terminal.list')[0], { workspaceId: 'identity:wt2:local:aaa' })
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('snapshot keeps every agent when Orca cannot list the open terminals', async () => {
+  for (const terminals of [hostError('unknown_method'), { terminals: [], truncated: true }]) {
+    const host = mockHost({
+      results: { 'workspace.list': workspaces, 'agents.list': agents, 'terminal.list': terminals }
+    })
+    const worker = await mountWorker(main, { host })
+    const snap = await worker.request('snapshot')
+    assert.deepEqual(snap.waiting.map((a) => a.terminalId), ['term_1'])
+    await worker.deactivate()
+  }
 })
 
 test('open focuses the terminal when there is one', async () => {
